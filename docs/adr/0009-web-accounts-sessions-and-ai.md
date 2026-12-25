@@ -1,8 +1,8 @@
 # ADR-0009: BidCad on the web: accounts, one place at a time, saving, AI connection, companies and memberships
 
-- **Status:** Proposed (accepted after the security review asked for in P15.1)
+- **Status:** Proposed. Second version, corrected after the security review of 2026-12-24 (19 findings, §9.5) and the owner's rules R-75 to R-94.
 - **Date:** 2026-12-24
-- **Related:** [REGLAS.md](../../REGLAS.md) R-61 to R-72 (R-33 and D-14 are superseded) · [plan.md](../../plan.md) phase 15, §5.6, §5.7 · [ADR-0002](0002-engine-worker-and-offscreen-canvas.md) · [ADR-0004](0004-collaboration-model.md) · [ADR-0005](0005-crash-containment.md) · [ADR-0006](0006-local-runtime-and-ports.md)
+- **Related:** [REGLAS.md](../../REGLAS.md) R-61 to R-94 (R-33 and D-14 are superseded) · [plan.md](../../plan.md) phase 15, §5.6, §5.7 · [the server, measured](../architecture/server-baseline.md) · [ADR-0002](0002-engine-worker-and-offscreen-canvas.md) · [ADR-0004](0004-collaboration-model.md) · [ADR-0005](0005-crash-containment.md) · [ADR-0006](0006-local-runtime-and-ports.md)
 
 Words used here with one meaning only:
 
@@ -12,17 +12,23 @@ Words used here with one meaning only:
 | **Place** | The browser profile in which an account is logged in. All its tabs are the same place. |
 | **Session** | The server's record that an account is logged in at a place. At most one is live per account. |
 | **Workspace** | What owns drawings: a person or a company. In the database: `tenant`. |
-| **Seat** | What a company buys and gives to one person (the rules call it a "place" of the company). |
-| **Lease** | The right of one tab to write one drawing. |
+| **Seat** | What a company buys and gives to one person (the rules call it a "place" of the company). A single person has one seat too, their own. |
+| **Holder** | The person a drawing is with now. One, or none while it waits with the owner of the company. |
+| **Pen** | The right of one tab to write one drawing. A session has at most one, and it goes silently to the tab that needs it. |
+| **New browser** | A browser in which this account has been used for less than 24 hours. Every other known one is a **usual** browser. |
 | **AI client** | The program of the person that speaks MCP. BidCad ships none. |
 
 ## Context
 
-- BidCad will be hosted and paid per person (R-62). One account works at one place only (R-63), logging in elsewhere asks first (R-67), nothing is lost when a place is closed (R-68), nobody reaches what belongs to another (R-64), an AI works only through the open session (R-69), a company keeps its drawings (R-70), the prices are fixed (R-71), and connecting an AI must be clear to somebody who is not technical (R-72). No codes by mail or telephone for now (R-67). No AI inside the product (R-61).
+- BidCad will be hosted and paid per person (R-62). One account works at one place only (R-63), logging in elsewhere asks first (R-67), nothing is lost when a place is closed (R-68), nobody reaches what belongs to another (R-64), an AI works only through the open session (R-69), a company keeps its drawings (R-70), the prices are fixed (R-71), and connecting an AI must be clear to somebody who is not technical (R-72). No AI inside the product (R-61).
+- In a company the owner sees everything and everybody else only their own (R-76). Without a seat the owner only looks, and everybody else sees nothing of the inside (R-77, R-80). Whoever stops paying opens and downloads, nothing more (R-81). No refunds (R-75).
+- After 12 hours without activity the account is logged out, with everything saved and in a large history (R-82). No codes and no confirmations by mail at login (R-83). Any number of drawings (R-84). No rate limit on the AI connection (R-87). Nothing happens twice (R-88). Security details are decided here, not asked (R-86).
+- **The computer of the person does everything in 2D and 3D; the server never does (R-90).** BidCad runs on the company's own server, shared with 49 containers of other products (R-91): about 2 of 4 cores and 9 GB of memory to count on, 127 GB of free disk, and one reverse proxy that is already there. Disk runs out first.
 - **There is no server yet.** `apps/server`, `crates/server-core` and `packages/api-client` do not exist. What exists and is reused:
   - The engine runs in the browser, one `Session` per tab, with no access to files of the computer (ADR-0002, `crates/engine/src/vfs.rs`). In a native build the same functions fall back to the real disk, so an engine on the server must never run commands sent by a client.
   - The recovery journal (`packages/engine-client/src/journal.ts`): committed command records plus a snapshot after 50 commands or 120 s.
   - An MCP server (`crates/mcp`) with 25 tools (3 more with a window), protocol revision 2025-06-18, made for one trusted person on their own computer.
+  - `crates/mcp` and `crates/protocol` both depend on the engine, `mcp` on the renderers too. A server that uses them carries the whole engine with it (§8.5 says what is done about it).
 - **The journal cannot be uploaded as it is.** Read in the code on 2026-12-24:
   - It belongs to a tab (`bidcad-journal:page:/…`), not to an account or a drawing. On a shared computer the next person is offered the drawing of the one before.
   - A record (`Committed`, `crates/engine/src/track.rs`) does not say which drawing it changed.
@@ -30,53 +36,81 @@ Words used here with one meaning only:
   - UNDO asks for a full snapshot each time. On a large drawing a snapshot takes seconds ([performance.md](../performance.md)).
   - Write errors (storage full) are ignored, and nobody is told.
   - The state digest, the operation context and the handle ranges of ADR-0004 are not built.
+- **What the review says about the code is right**, checked on 2026-12-24:
+  - `Session::replay` runs any command by its name (`crates/engine/src/track.rs:299` to 341). A record is an order, not data.
+  - `undo` with `control: none` or `one` empties the undo history (`crates/engine/src/cmd/edit.rs:180`, `undoctl.rs:158`). Not in the review: the history also ends by itself after 2,000 steps (`MAX_UNDO`, `undoctl.rs:9`), so a busy AI pushes the person's own steps out of it.
+  - LISP at start is never read from the folder of a drawing (`crates/engine/src/lisp/startup.rs`). In the browser it is not read at all: only a test calls `set_lisp_support_dir`.
+  - The opener policy is `same-origin` for every page (`apps/web/vite.config.ts:30`).
 - Facts about the outside, looked up on 2026-12-24 (links under References):
-  - **MCP, revision 2026-07-28**, is the newest. It has no handshake and no protocol session; every request stands alone. Servers must check `Origin` and answer 403. Dynamic client registration is deprecated in favour of **client ID metadata documents**. Authorization is OAuth 2.1 with protected resource metadata (RFC 9728), resource indicators (RFC 8707) and PKCE. It does not require tokens tied to a key of the client (RFC 9449), so we cannot count on them.
-  - `rmcp` 3.17.0 implements 2026-07-28 and stays compatible with 2025-11-25 and older. It checks `Host`; its check of `Origin` is off by default.
-  - **Device Bound Session Credentials** exist only in browsers built on Chromium, on Windows and macOS, and fall back silently without a hardware key. Mozilla's position is negative; Safari gives no signal.
+  - **MCP, revision 2026-07-28**, is the newest. It has no handshake and no protocol session; every request stands alone. Servers must check `Origin` and answer 403. Dynamic client registration is deprecated in favour of **client ID metadata documents**. Authorization is OAuth 2.1 with protected resource metadata (RFC 9728), resource indicators (RFC 8707) and PKCE. The host of the redirect address must be shown to the person. It does not require tokens tied to a key of the client (RFC 9449), so we cannot count on them.
+  - `rmcp` 3.17.0 implements 2026-07-28 and stays compatible with 2025-11-25 and older. Whether it checks `Origin` by itself was not confirmed by the review; we switch the check on and test it (§5.4).
+  - Rotation finds a stolen refresh token only when one of the two copies shows an **invalidated** one (RFC 9700 §4.14.2).
+  - **Device Bound Session Credentials** exist only in browsers built on Chromium, on Windows and macOS, and fall back silently without a hardware key.
   - **WebCrypto** keys marked non-extractable cannot be read by scripts. The specification promises nothing about how the browser stores them on disk.
+  - **IndexedDB** may report a write as done before it is on the disk, unless `durability: "strict"` is asked for.
+  - A page with opener policy `same-origin` that is opened in a small window by another website loses its link to that website.
   - Browsers may freeze a hidden tab that uses much processor time (after five minutes hidden, in energy saver). They slow down its timers sooner.
-  - PostgreSQL: superusers and roles with `BYPASSRLS` ignore row security, table owners too unless it is forced, and foreign key checks always ignore it.
-  - Guidance for passwords without a second factor: at least 15 characters, no composition rules, no forced renewal, a list of forbidden common passwords (NIST SP 800-63B-4).
+  - **PostgreSQL**: superusers, roles with `BYPASSRLS` and foreign key checks ignore row security, table owners too unless it is forced. Policies run with the rights of the caller, except inside a `security definer` function. `FOR SHARE` needs the right to update. An insert that meets the same unique value in a transaction still running waits for its end.
+  - Passwords without a second factor: at least 15 characters, no composition rules, no forced renewal, a list of forbidden passwords. Mail is not accepted as a second factor (NIST SP 800-63B-4).
 
 ## Decision
 
+### 0. Values that can still change, and the one place of each
+
+| Value | Now | The one place |
+|---|---|---|
+| Who may look, download, edit and use | R-76, R-80, R-81, five lines | `crates/server-core/permissions.json` (§4.4) |
+| Without activity until logged out; without contact until read only | 12 hours, one value for both | `BIDCAD_IDLE_HOURS` |
+| A browser counts as new for | 24 hours | `BIDCAD_NEW_BROWSER_HOURS` |
+| After a failed payment until read only | 7 days | `BIDCAD_PAYMENT_GRACE_DAYS` |
+| Before a seat may go to a different person again | 30 days | `BIDCAD_SEAT_DAYS` |
+| Prices | R-71 | `crates/server-core/prices.json` (§7) |
+| How dense the history is kept, and room per seat | §3.6 | `BIDCAD_HISTORY`, `BIDCAD_SEAT_GB` |
+| BidCad's share of the server | §8.6 | the limits of its service, and `BIDCAD_DISK_GB` |
+
 ### 1. Accounts
 
-**Password.** 15 to 128 characters, spaces and any script allowed, normalised to NFC. No composition rules and no renewal. Refused: entries of a local list of common passwords (its origin cleared under ADR-0003) and the person's own mail or name. The page shows how to build one from several words. Reason: without codes, the password is the only lock, and length is what holds against guessing.
+**Password.** 15 to 128 characters, spaces and any script allowed, normalised to NFC. No composition rules and no renewal. The page proposes four random words, and pasting is allowed. Refused: entries of a local list of common passwords (its origin cleared under ADR-0003), the person's own mail or name, and passwords known to have been stolen. For the last, the server asks a public list that costs nothing and sends it only the first five characters of a hash; if it does not answer, the local list alone decides. Reason: without a second factor the password is the only lock. Length holds against guessing, the list against passwords used elsewhere too.
 
-**Hash.** Argon2id, 64 MiB, 3 passes, 1 lane, 16-byte salt, 32-byte output, stored as a PHC string. It is made again at login when the parameters have changed. At most 2 run at once, the rest wait; beyond 32 waiting the answer is 503. Reason: above the OWASP minimum (19 MiB, 2 passes) with a fixed ceiling of 128 MiB for the server.
+**Hash.** Argon2id, 64 MiB, 3 passes, 1 lane, 16-byte salt, 32-byte output, stored as a PHC string, made again at login when the parameters have changed. At most 2 run at once, and **one of the two is kept for known browsers**. Each kind has its own line of 16 waiting; beyond that the answer is 503. Reason: above the OWASP minimum with a fixed ceiling of 128 MiB, and a flood of strangers cannot shut out the customers.
 
-**Mail confirmation.** No session exists before the address is confirmed. Every link sent by mail follows one rule:
+**Mail** is used for three things only: confirming the account, recovering the password, and notices (an invitation is a notice with a link). It goes out by plain SMTP from our own server, **without a paid service**. It is written to `mail_outbox` in the same transaction as what caused it, and sent by a job with retries, so a failing mail server never fails a request. What that costs: whether big mail companies accept our mail depends on DNS records and reputation (P15.19). Nothing in the daily login waits for a mail (R-83).
+
+**Links in mails** follow one rule:
 
 - 256 random bits, only the SHA-256 is stored, used once.
-- It is carried behind `#`, so it reaches no server log and no referrer.
-- It opens a page with a button. Only the button uses it, so a mail scanner that opens links does no harm.
-- Lifetimes: confirmation 24 h, recovery 30 min, going on with a login 30 min, undo of a mail change 7 days.
+- Carried behind `#`, so they reach no server log and no referrer.
+- They open a page with a button. Only the button uses them, so a mail scanner that opens links does no harm.
+- Lifetimes: confirmation 24 h, recovery 30 min, invitation 7 days, undo of a mail change 7 days.
+- Each carries the **`epoch`** of the account, a number. Recovery, a new password and the undo of a mail change raise it. Every link, login ticket, sign-in code of an AI and known browser with an older number is dead. So nothing a thief prepared survives the recovery.
 
 **Same answer for all.** Signing up with a known address, recovering an unknown one and logging in with either wrong value give the same body, and the same work is done (a hash against a dummy). The mail says what happened, the screen does not.
 
-**Recovery** sets a new password, ends the live session and revokes the AI connection. It then goes through the normal login; it does not log in by itself.
+**Recovery** sets a new password, raises the epoch, ends the live session at once (§2.3) and revokes the AI connection. It then goes through the normal login. The browser in which it was done is the one known browser from then on, and not a new one.
 
-**Change of password** asks for the current one, keeps the present session, revokes the AI connection, forgets all known browsers and sends a notice.
+**Change of password** asks for the current one, keeps the present session, raises the epoch, revokes the AI connection and sends a notice.
 
-**Change of mail** asks for the password. The new address counts after it is confirmed. The old address gets a notice with a link that brings it back, ends every session and starts recovery.
+**Change of mail** asks for the password. The new address counts after it is confirmed. The old address gets a notice with a link that brings it back, ends every session and starts recovery. This link lives its 7 days whatever changes later, and **using one kills every younger one**: otherwise a thief who changed the address twice could undo the undo. (Not in the first version, §11.)
 
 **Guessing.** Failures are counted, accounts are never locked:
 
 | Counter | Budget |
 |---|---|
-| A browser that logged in to this account before (signed cookie `__Host-known`) | 10 failures, counted for this browser alone |
+| A known browser (cookie `__Host-known`, a row in `known_browsers`) | 10 failures, counted for this browser alone |
 | All unknown browsers together, per account | 10 an hour, 50 a day |
-| Per network (IPv4 address, IPv6 /64) over all accounts | 50 failures an hour |
+| Per network over all accounts: IPv4 address or IPv6 /64; IPv6 /48 | 50 failures an hour; 250 |
+| Signing up, per network; recovery mails, per account | 5 an hour; 3 an hour |
 
-When a budget is used up, the server **stops checking passwords** for that counter and says "we sent a mail to go on". The link makes that browser a known one. At most one such mail an hour is sent per account. So a stranger who fails on purpose costs the owner nothing at their usual browser, and one mail at a new one.
+When a budget is used up, the server **stops checking passwords** for that counter: "Too many tries from browsers we do not know. Log in where you usually work, or choose *Forgot password*." So a stranger who fails on purpose costs the owner nothing at their usual browser, and one recovery at a new one.
 
-**Notice.** A right password from an unknown browser sends a mail with browser, system, time and the way to recovery, whether or not the login is then completed.
+**A login from a browser that is not known** is let in with the right password (R-83). What protects the person costs nothing and adds no screen:
 
-**Mail** is written to `mail_outbox` in the same transaction as what caused it, and sent by a job with retries. A failing mail server never fails a request.
+1. A mail, and a line in BidCad at the usual place: "New login: Firefox on Windows, 24 December 14:05. [It was not me]". Information only.
+2. *A new browser is slow with much.* For its first 24 hours the first 30 different drawings open at full speed, each further one waits its turn, one a minute. A normal person does not notice; a thief needs hours for what would take minutes.
+3. *A new browser cannot take over the account.* Changing password or mail, buying, handing over drawings, roles and invitations need a browser that is not new. Whoever really has a new computer uses *Forgot password*, which makes it a usual one. The browser in which the account was confirmed counts as usual from the start.
+4. ***It was not me*** works only against a browser that is **younger** than the one it is pressed in. It ends that attempt or that session at once, strikes that browser out, refuses every browser younger than its own for 24 hours, and opens the change of password. In the mail it leads to recovery. So a thief inside cannot use it against the owner.
 
-**Place for the second factor.** Login is a row that moves through stages: `password → factor → place → session`. Today `factor` is skipped. Later a table of factors and one stage are added; routes, sessions and screens stay.
+**Place for the second factor.** Login is a row that moves through stages: `password → factor → place → session`. Today `factor` is skipped. Later one table and one stage are added (an authenticator app without cost, or passkeys: P15.17, only when the owner asks); routes, sessions and screens stay.
 
 ### 2. One place at a time
 
@@ -86,52 +120,58 @@ When a budget is used up, the server **stops checking passwords** for that count
 create unique index one_live_session on sessions (account_id) where ended_at is null;
 ```
 
-#### 2.1 What ties a session to its browser
+#### 2.1 What ties a session to one computer
 
 1. **Cookie** `__Host-session`: 256 random bits, `HttpOnly; Secure; SameSite=Strict; Path=/`. Only its hash is stored. `Strict` works because the server never renders by cookie: the page loads first and then calls the API itself, also after a link from a mail or an AI client.
 2. **Key**: at login the page makes an ECDSA P-256 pair with WebCrypto, not extractable, kept in IndexedDB. The server stores the public half with the session.
-3. **Proof**: the page signs `"bidcad-place-v1" | origin | session id | chain`. `chain` is a value from the server that nobody else can compute and that is used once. The server answers with the next `chain` and a **place pass**: an HMAC token with session, account and expiry (5 minutes). It lives only in memory.
-4. **Every API call needs both** the cookie and the pass (header `X-Place-Pass`), and both must name the same live session. The socket sends the pass as its first message. The header also stops cross-site requests.
+3. **Proof**: `chain` is a value from the server that is used once. For each proof the page draws a random number, writes `chain` and number with `durability: "strict"`, and only then signs `"bidcad-place-v2" | origin | session | chain | number | request` and sends it. The server answers with the next `chain` and a **place pass**: an HMAC token with session, account and expiry (5 minutes), kept only in memory.
+4. **Every API call needs** cookie and pass (header `X-Place-Pass`), both of the same live session, and must come from a network that made a proof. The header also stops cross-site requests.
+5. **The socket of a tab opens with a proof**, not with a pass, and the pen (§3.3) is handed out over the socket only.
+6. **Allow**, **Go on** and other single clicks that open something (§4.4, `key`) are sent with a proof whose `request` is the hash of method, path and body. Cookie and pass alone cannot press them.
 
 One tab at a time makes the proof (Web Lock `place-proof`), one minute before the pass ends, and gives pass and `chain` to the others through a `BroadcastChannel`.
 
-**Rule of reuse** (for `chain` here and for refresh tokens in §5):
+**What the server does with a proof**, with the row of the session locked. It keeps the last 8 pairs of `chain` and number, as hashes:
 
-- Each value has exactly one successor, computed from it (HMAC with a secret of the server). Asking twice gives the same answer, so an answer lost on the network does no harm.
-- An old value is accepted **only while its successor was never used**. A successor counts as used as soon as it, or the pass or access token that came with it, was used once. The page stores the next `chain` before it uses the pass.
-- Anything older means two copies are in use: the session ends (for §5: the permission is revoked) and the person is told why.
-- Refresh tokens have 30 s of tolerance after the first use of the successor, for AI clients that renew twice at the same moment. `chain` has none, because the Web Lock already orders the tabs.
+| It gets | It does |
+|---|---|
+| The current `chain` | Accepts it and stores the pair. The next `chain` is computed from the pair (HMAC with a secret of the server). |
+| The newest stored pair again | The same answer again. A lost answer, a late duplicate or a power cut does no harm. |
+| An older stored pair | "Old", and nothing else. The page reads its storage again. |
+| **A used `chain` with another number**, or a `chain` it does not know | Two copies are at work: the session ends at once, and the person is told why. |
+
+*A patient copy:* it sends `c1` with its own number and keeps the answer. The original draws a number of its own for `c1`. Whoever comes second shows a used `chain` with another number, and both are out, at the latest when the original makes its next proof, 4 minutes later. Waiting does not help the copy, because the number, not the order of use, gives it away. In a browser that ignores `strict` a power cut can end an honest session; the work is in the journal.
+
+**One network.** A session remembers up to three networks (IPv4 address, IPv6 /64) that made a proof; a fourth pushes out the oldest and closes its sockets. A request from another network gets 401 `prove_again`; the page proves and repeats it by itself. The person notices nothing when they change from cable to telephone or have IPv4 and IPv6 side by side. Three and not one, because some networks send each connection out by another address.
 
 What it achieves, stated honestly:
 
 | Case | Result |
 |---|---|
 | Cookie copied (extension, log, backup) | Useless: no key, no pass. |
-| Cookie and pass copied together (a bad browser extension) | Works until the pass ends, 5 minutes at most. |
+| Cookie and pass copied together | From another network: nothing. From the same one: reading until the pass ends, 5 minutes at most. No socket, no pen, no *Allow*. |
 | A foreign script running in our page | Cannot copy the cookie or the key, but acts as the person while the page is open. Defence is the content security policy (§9.2). |
-| Whole browser profile copied and used **at the same time** | One of the two presents a used `chain` within one pass lifetime; both are out. |
+| Whole browser profile copied and used **at the same time** | Found at the next proof of the second one; both are out. |
 | Whole profile copied and used **in turns** | Not prevented. The next proof of the original finds out and ends it. |
 | Remote desktop, or people sitting down one after another | Not prevented and not detectable. It is still one place and one person at a time. |
+| A program in the customer's browser that signs for other computers | Not prevented by any web page. It is counted (§3.3). |
 | Malicious software on the computer | Not prevented by any web page. |
 
-Hardware-bound sessions (DBSC) are not in the first version. The column `sessions.binding` leaves room, and they can be added for the browsers that have them without changing anything else.
+Hardware-bound sessions (DBSC) are not in the first version. The column `sessions.binding` leaves room.
 
 #### 2.2 Logging in when the account is open elsewhere
 
 1. `POST /auth/login` with mail, password and the new public key. If a session is live and present, the answer is `open_elsewhere` with **browser, system, since when and last seen**, plus a one-use ticket (5 minutes, tied to that public key). **No cookie is set.** Nobody without the right password learns any of this.
-2. The other place receives `place.asked` and shows "Someone is logging in to your account from Firefox on Windows", with *It was not me*. It also sends its pending work at once. *It was not me* cancels the ticket, uses up the budget of unknown browsers (so the next attempt needs the mail) and opens the change of password.
+2. The other place receives `place.asked` and shows "Someone is logging in to your account from Firefox on Windows", with *It was not me* (§1). It also sends its pending work at once.
 3. **Cancel** deletes the ticket. Nothing else changed.
 4. **Confirm** is one transaction:
 
 ```sql
 select 1 from accounts where id = $account for update;      -- the second confirm waits here
 -- the live session must still be the one the person was shown, else: 409 with what is open now
-update sessions       set ended_at = now(), end_reason = 'taken_over' where id = $old;
-update ai_connections set active_session = null where account_id = $account;
-update drawing_leases set state = 'closing', closes_at = clock_timestamp() + interval '5 s'
-                      where session_id = $old and state = 'open';
+select bidcad.end_session($old, 'taken_over');              -- session, AI, pen and uploads in one step
 insert into sessions (...);
-update login_tickets  set used_at = now() where id = $ticket;
+update login_tickets set used_at = now() where id = $ticket;
 insert into audit_log (...);
 ```
 
@@ -148,31 +188,34 @@ And at the place that was closed:
 > Your account was opened in Firefox on Windows at 14:05. All your work is saved.
 > **[Log in here again]** [It was not me]
 
-If something could not be sent, the third sentence is instead: "Some of your last work is still on this computer. Log in here again to bring it back." Here *It was not me* starts recovery by mail.
+While something is still on its way, the third sentence is instead: "Your last work is still being saved. Please leave this page open." If it could not be sent: "Some of your last work is still on this computer. Log in here again to bring it back."
 
 The account page lists the places of the last 30 days. Many changes in one day are shown there and written to the log; they do not block anybody.
 
 **Two confirms at the same moment:** the lock puts them in order. The second one finds another session than the one it was shown, gets 409 with the new state, and the person must confirm again. Nobody is thrown out by a click that meant someone else.
 
-#### 2.3 What the closed place can still do
+#### 2.3 How a session ends
+
+Every end goes through one function, `end_session(session, reason)`. It ends the session, stops the AI, closes the pen and limits the uploads, or does nothing at all.
+
+| Reason | Work on its way |
+|---|---|
+| Taken over, logged out, 12 hours without activity, seat taken back, role changed | **5 seconds** to append to the drawing it held, and 10 minutes to finish one last upload as a **separate version** (§3.3) |
+| Password recovered, *It was not me*, two copies found, all sessions ended by us | **Nothing more is accepted.** Whoever sits there may be a thief. The honest rest is in the sealed journal and comes back as a separate version |
 
 | From the commit on | |
 |---|---|
-| Read, open, list, AI, new leases | Refused at once: 401 `place_ended`. |
-| Append work to a drawing it held | Accepted for **5 seconds**, then refused by the database itself (§3.3). For this one route the pass of the ended session is still accepted until then. |
-| Screen | `place.ended` with browser, system and time. The drawing is taken off the screen; the page says who took over and that everything was saved, or what is still kept on this computer. |
+| Read, open, list, AI, pen | Refused at once: 401 `place_ended`. |
+| Screen | `place.ended` with browser, system and time. The drawing is taken off the screen; the page says who took over and that everything was saved, or what is still on its way. |
 
 A place that is not reachable learns it at its next contact. Until then its screen still shows the drawing, but it can write nothing.
 
-Every way a session ends uses this one path: taken over, logged out, seat taken back, password recovered, misuse found, expired.
+#### 2.4 Presence, and 12 hours without activity
 
-#### 2.4 When the computer was just switched off
-
-- The server pings each socket every 20 s. The browser answers by itself, so a slowed-down tab still counts as present.
-- A session is **present** while a socket answered, or a request came, within the last **2 minutes**.
+- The server pings each socket every 20 s. The browser answers by itself, so a slowed-down tab still counts as present. A session is **present** while a socket answered, or a request came, within the last **2 minutes**.
 - A login finding a session that is live but **not present** does not ask. It ends the old session in the same transaction and says "BidCad was still open in … until 14:05; work not sent there comes back when that computer connects".
 - Without any login, a laptop that wakes up goes on where it was.
-- Sessions expire after 12 h without use, or after 30 days when the person ticked "stay logged in on this computer". Both are configurable.
+- **Activity** is the person's hand (mouse, keyboard or touch in any tab) and a render, video or export they started that is still running, so that nobody loses a long one overnight. Tabs report it with each proof. An open tab, a ping or an AI does not count; an endless loop would otherwise keep an account open for ever. After **12 hours** without it the page sends everything, makes a snapshot and logs out; the server ends the session by itself if the page is gone. The person reads: "BidCad was closed after 12 hours without use. Everything is saved. **[Log in]**". There is no "stay logged in" for longer (R-82).
 
 A private window, another profile or another browser is another place, as R-63 says.
 
@@ -183,128 +226,246 @@ A private window, another profile or another browser is another place, as R-63 s
 #### 3.1 What must change in the engine first
 
 1. A record names its drawing.
-2. A record is **self-contained**. A paste carries the clipboard as DXF text up to 256 KiB; commands carry the remembered options they used. What cannot be made self-contained is marked `snapshot: true`.
-3. Undo and redo are replayed like other records. Only an undo that goes back past the last snapshot asks for a new one.
+2. Every command of the registry has one of two classes. **`replay`**: its record is self-contained. A paste carries the clipboard as DXF text up to 256 KiB; commands carry the remembered options they used. **`snapshot`**: it cannot be replayed alone. Everything that reads a file or runs a program (LISP, scripts) is `snapshot`, and so is any single record above 256 KiB.
+3. Undo and redo are replayed like other records. Only an undo that goes back past the last snapshot is a `snapshot` record.
 4. A 64-bit digest of the drawing, cached per storage chunk, goes with each batch and is compared after a replay.
-5. **Proof for every command:** the registry walk (`crates/engine/tests/all/registry_walk.rs`) runs the documented examples of all commands. For each one, the records are replayed in a fresh engine started from the snapshot before it, and the drawings must be equal. A command that fails must be marked `snapshot`, or the test fails.
+5. **Proof for every command:** the registry walk (`crates/engine/tests/all/registry_walk.rs`) runs the documented examples of all commands. For each one, the records are replayed in a fresh engine started from the snapshot before it, and the drawings must be equal. A command that fails must be classed `snapshot`, or the test fails.
 
 #### 3.2 What is saved, when, and where
+
+Nobody has to press save (R-82).
 
 | Moment | What happens |
 |---|---|
 | Command committed | Written to the journal of this drawing in the browser, sealed (§3.5). Shown as "Saving". |
-| At most 1 s later | Batch to `POST …/drawings/{id}/ops`. On success "Saved". |
-| 5 s without input, if the last snapshot cost less than 5 % of the time since it was made | Snapshot in the background. A small drawing gets one at almost every pause, a large one seldom. |
-| Closing a drawing, logging out, marked record, before the first change of an AI connection | Snapshot. |
-| 200 records or 4 MiB since the last one | Snapshot at the next pause. |
+| At most 1 s later | Batch to the server. On success "Saved". |
+| A `snapshot` record | The drawing as it is now is uploaded, and **record and snapshot enter together, in one transaction**. So the log on the server never holds a record that cannot be opened. Later records wait behind it, and until then the page says "Saving". |
+| 200 records or 4 MiB since the last one, at the next pause of 5 s | Snapshot in the background. |
+| Closing a drawing, logging out | Snapshot. |
+| Before the first change by an AI, in each drawing and each time it was activated | A version `before_ai`. |
 | Page hidden or closed | The last small batch with `fetch` and `keepalive` (browsers allow 64 KiB). The rest is in the sealed journal. |
 | Storage of the browser full or blocked | A visible warning, and batches are sent without waiting. Never silent. |
 
-A snapshot is the same DXF the recovery uses today, compressed with gzip in the browser, uploaded straight through the server into object storage. A record above 256 KiB is replaced by a snapshot. No snapshot is made right after opening, because nothing has changed.
-
-Files a drawing needs (references, pictures, fonts of the person) are saved with it once, as `drawing_files`.
+A snapshot is the same DXF the recovery uses today, compressed with gzip in the browser. Files a drawing needs (references, pictures, fonts of the person) belong to the **version** that uses them (`version_files`), each stored once per drawing. No snapshot is made right after opening, because nothing has changed.
 
 A half-finished command is not a record. When a place is closed in the middle of one, the browser first ends it as Enter would if that step accepts Enter, and otherwise cancels it. What the person had confirmed stays.
 
-#### 3.3 One writer, and nobody writes late
+#### 3.3 One pen, and nobody writes late
 
-A tab that opens a drawing to edit gets a **lease** with a number, the *fence*, that only grows. Each append carries fence and expected head, and all is checked in one statement:
+**Any number of drawings can be open, in any number of tabs (R-84).** What exists once per session is the pen:
 
 ```sql
-with holder as (
-  select 1 from drawing_leases
-   where tenant_id = $t and drawing_id = $d and fence = $fence and session_id = $s
-     and (state = 'open' or (state = 'closing' and clock_timestamp() < closes_at))
-   for share)
-update drawings set head_seq = head_seq + $n
- where tenant_id = $t and id = $d and head_seq = $base and exists (select 1 from holder)
-returning head_seq;
+create unique index one_pen_per_session on drawing_leases (session_id) where state = 'open';
 ```
 
-No row returned means nothing was written. The row lock puts the append and the confirm of §2.2 in order, so there is no gap between them.
+- **It follows the work without being seen.** A tab that has something to send asks for the pen over its socket and gets it; the drawing that had it finishes its last batch in its 5 seconds. Nobody has to click, and drawing never waits for it, because records are first written in the browser. A drawing in the background simply has no pen, and nothing to send.
+- Each pen carries a random number that only this tab gets. Appending needs it. So cookie and pass alone cannot write.
+- When a drawing without the pen is brought to the front and has grown meanwhile (another tab, the owner of the company), the tab loads the new state by itself. If it still had unsent work, §3.4 applies.
+- **Two persons** can meet in one drawing: its holder and the owner of the company. The second one sees "{name} is working on this drawing" and looks on. The pen is free when the other goes on to another drawing, closes this one, or is not present for 2 minutes.
 
-- **A lease is granted by the role `bidcad_auth`**, after `open_drawing` allowed it, in a transaction that first locks the session row (`… where id = $s and ended_at is null for share`). Otherwise a request already on its way could get a lease for a session that ended a moment before.
-- A new lease waits until the old one says `flushed`, or until its 5 seconds are over.
-- The same batch sent twice (answer lost) is recognised by client id and client sequence and answered as before.
-- A second tab of the same place opens the drawing for reading, with "Work here instead", which moves the lease after a flush.
-- A colleague opens it for reading and sees who is working on it. The lease is free when it is closed or its holder is not present for 2 minutes.
+**Why ten people do not get far with one session.** Ten computers that were given cookie and pass can write nothing: a pen needs a socket, and a socket needs the key that never leaves the first browser. From another network they cannot even read. What stays is a program inside the first browser that signs for the others. For the server it looks like one very busy person, and we do not pretend otherwise. But every record has a session and a time, so once a day a query lists accounts that changed three or more drawings in the same minute again and again. No single person does that. The list goes to us; nothing is blocked by itself, and the person is asked. A tie to a single network address, as the review proposed, was made milder (three networks, §2.1), because it would not stop that program either and would disturb honest people.
+
+**Content is written through three functions of the database and nowhere else** (§4.1): `append`, `begin_upload`, `finish_upload`. The server's own role has no right to insert records, versions or files. A route that forgets the check cannot write.
+
+```sql
+-- the core of append(); it runs with the rights of its own role, not of the caller
+perform 1 from drawing_leases
+  where tenant_id = tenant() and drawing_id = d and session_id = session() and pen_hash = sha256(pen)
+    and (state = 'open' or (state = 'closing' and clock_timestamp() < closes_at))
+  for share;                                        -- waits for an end that is under way, then looks again
+if not found then return null; end if;              -- too late: nothing is written
+update drawings set head_seq = head_seq + n
+  where tenant_id = tenant() and id = d and head_seq = base returning head_seq into head;
+if not found then return null; end if;              -- somebody else wrote in between
+insert into drawing_ops ...;                        -- (journal, position) is unique: the same batch twice counts once
+```
+
+- **An upload is allowed at its start and judged at its end.** `begin_upload` checks the pen and gives a ticket for this one upload. The bytes alone change nothing. `finish_upload` looks again: is the pen still held, it becomes the next version; is it not, it becomes a **separate version** that nobody opens by accident; is the time of §2.3 over or the session ended for safety, it is refused and the bytes are deleted. So a slow upload cannot decide what the next person sees, and a take-over in the middle of a large snapshot loses nothing.
+- `take_pen` locks the rows of session, membership and seat before it gives the pen, so nobody gets one for a session or a seat that ended a moment before.
+- Whatever changes the right to write (seat, role, holder, membership no longer paid) closes the pen in the same transaction, with the times of §2.3. An open pen is therefore always a rightful one.
+- All transactions lock in one order: action key, company, account, session, membership, seat, pen, drawing.
 
 #### 3.4 Work that comes back late
 
-An open tab without network goes on drawing; everything stays in the sealed journal. When it connects again:
+An open tab without network goes on drawing for up to **12 hours after its last contact**; everything stays in the sealed journal. Then it only shows the drawing: "Connect to the internet to go on. Your work is kept." When it connects again:
 
-1. Same account logged in, and still with access to that drawing? If not, nothing is sent (§6 for former members).
-2. Head on the server is the one this work started from: the tab takes a new lease if it lost its own, and the work is appended as if nothing had happened.
-3. Head has moved: the browser replays its work on its own base and uploads the result as a **separate version**, "Work from Firefox on Linux, 24 December 14:05". It never touches the newer drawing. The person sees a notice with *Open* and *Use this one*; using it makes a new version on top and deletes nothing.
+1. Is the account logged in here, and may it still edit that drawing? If not, nothing is sent.
+2. Is the session that made the work still the live one, and the head the one it started from? Then it is appended as if nothing had happened.
+3. In every other case the browser uploads the result as a **separate version**, "Work from Firefox on Linux, 24 December 14:05". It never touches the newer drawing. The person sees a notice with *Open* and *Use this one*; using it makes a new version on top and deletes nothing.
+
+So whoever logs in for a minute, draws all day without network and comes back after somebody else used the account finds their work as a separate version. Such versions are counted on the account page. A changed client can ignore the 12 hours; its work still arrives as a separate version, or not at all.
 
 Starting BidCad without network is not in the first version. The sealed work waits.
 
 #### 3.5 What stays on a shared computer
 
 - All local data is kept per account and workspace: journals, recent list, file handles, own fonts, picture history. Today all of it is common to the browser.
-- Journal entries are sealed with AES-GCM. The key comes from the server at login, one per account **and** workspace (derived from a secret of the server, not stored), imported as non-extractable.
+- Journal entries are sealed with AES-GCM. At login the server gives one key per account **and** workspace (derived from a secret of the server, not stored), imported as non-extractable. From it the browser derives **a key of its own for each journal**. Each entry has a random 96-bit nonce, and account, workspace, drawing, journal and position are authenticated with it. An entry that was moved to another drawing or another position does not open, and nothing after it is used.
 - **Logging out** first sends everything, then deletes the data and the key of the account. If something could not be sent, the page says so and offers to wait or to download the drawing. If the person logs out anyway, only the sealed rest stays, readable again after the same account logs in here.
 - When the place was closed from elsewhere the same happens as soon as the page learns it, or at its next start.
-- The unsealed journal of today is offered once for import at the first login, then deleted.
+- The unsealed journal of today is not imported on the hosted address. Nobody has one there.
 
-This protects against the next person at the same browser. It does not protect against someone who copied the disk while the person was logged in.
+This protects against the next person at the same browser. It does not protect against someone who copied the disk while the person was logged in, and nobody can stop the owner of a computer from deleting what is on it.
 
-#### 3.6 Versions and updates
+#### 3.6 The history: every change, and how much room it needs
 
-- Automatic versions kept: one per 10 minutes of the last day, one an hour for 30 days, one a day after that. Named and separate versions stay until deleted.
-- Deleted drawings stay in a bin for 30 days.
-- When the storage quota is used up, **saving goes on**. New drawings and uploads are refused.
-- Each record stores the build of the engine that made it. A new release tells open tabs, which make a snapshot at the next pause and then load the new build. A tail left by an older build is replayed with **that** build, which stays downloadable while such a tail exists.
-- If the digest differs after a replay, the drawing opens at the last state that matched, the tail is kept, and the person and the log are told. Nothing is dropped in silence.
+**Every change can be brought back**, for as long as the drawing exists (R-82). A state is the nearest version before it plus the records that follow. So thinning out versions never loses a point to return to; it only makes some of them slower to reach.
+
+| Kept | How long | How |
+|---|---|---|
+| Every record | As long as the drawing | Rows for 2 days, then compressed pieces (`drawing_history`). A piece ends at the last version of a day, so that passing a drawing on (§6) never cuts through one |
+| The newest version | Always | Whole |
+| Versions that records depend on (made with a `snapshot` record), separate ones, `before_ai` | As long as the drawing | As differences |
+| One version per day of work | As long as the drawing | One a week whole, the others as differences to it |
+| All other versions | 90 days | As differences |
+| Deleted drawings | 30 days in the bin | |
+
+**Compaction** is a job at night, one drawing at a time. It stores a version as the **difference to a whole one** (`zstd` with the older state as reference), never more than two steps away: whole of the week, last of the day, version. Every packed piece is unpacked again and compared by its hash **before** the original is removed. The job handles bytes; it does not read drawings (R-90). Drawings above 100 MB stay whole, so that it never needs more than 300 MB of memory.
+
+**Measured on 2026-12-24** with our sample drawings:
+
+| | Size |
+|---|---|
+| Whole snapshot, compressed: seven drawings from a detail to a house | 24, 48, 216, 303, 694, 756 KB, and 4.7 MB for a model of 44 MB |
+| Difference, half a percent of the drawing changed (imitated edits, two drawings) | 2 % of the whole one |
+| Difference, five percent changed (imitated) | 16 % and 17 % |
+| Difference between real states of one model (its doors opened) | 17 % and 22 % |
+| Difference after a large part was added (real) | 45 % |
+| A command record (imitated, in the form of `track.rs`) | about 330 bytes; about 75 bytes once packed |
+
+**Room per person**, for 21 days of work a month. *Assumed* until P15.5a and P15.13 measure real days: 2,000 changes a day, 10 of them with a `snapshot` record, about 25 snapshots a day in all, a day changes 140 KB of difference whatever the size of the drawing.
+
+| | Drawing of 0.7 MB | Drawing of 4.7 MB |
+|---|---|---|
+| **Added for good, per month** | **27 MB** | **44 MB** |
+| – one whole version a week | 3 MB | 20 MB |
+| – one per day | 6 MB | 6 MB |
+| – with `snapshot` records | 15 MB | 15 MB |
+| – every record | 3 MB | 3 MB |
+| **Always there** (today's whole ones, 90 days of the others) | **85 MB** | **185 MB** |
+
+So 100 people add about 3 GB a month, on top of 9 GB that stay, **without the files they bring along**: plans, pictures and PDFs of their projects can be far more than their history. We plan with three times these numbers until they are measured.
+
+**Files are behind an interface from the first day.** All bytes (snapshots, history pieces, references) go through `object_store`, never through a path. It starts in a folder of the server and moves to a storage outside by changing `BIDCAD_STORAGE_URL` and copying, because the database only knows keys. A place outside this machine is needed for the backups in any case (P15.19); the files follow there **when they reach 40 GB**, or earlier if P15.13 finds more per person than planned.
+
+**When room runs out**, in this order: at 60 % of BidCad's share of the disk (§8.6) an alarm and the move; at 80 % new files are refused, saving goes on; at 95 % nothing is written any more, drawings can be looked at, and the work stays in the browser, sealed, until there is room. We are told when one seat passes 2 GB. A single seat is stopped only at 20 GB, a number that is raised by hand for an honest heavy user and by default after the move.
+
+- Each record stores the build of the engine that made it. The server takes it from the socket and accepts work only from the build it hands out now, and from the one before during an update. A new release tells open tabs, which make a snapshot at the next pause and then load the new build. Older records are replayed with **their** build; the server keeps the files of all builds. A build with a known hole can be **withdrawn**: it is never loaded again. Its records are then tried with the build of today and count only if the digest is the same; otherwise that stretch opens at its versions only. This is the one exception to "every change", it is written to the log, and the records are kept.
+- If the digest differs after a replay, the drawing opens at the last state that matched, the records are kept, and the log is told. Nothing is dropped in silence.
+
+#### 3.7 Opening what somebody else recorded
+
+A record is an order (`track.rs:299`), and the owner of a company opens what their people recorded. Decision: **records from the server never run in the engine the person works with.**
+
+1. A worker of its own starts a fresh engine. It gets the last version and the files of that version, nothing else: no settings, no profile, no other drawing, no key.
+2. It accepts only commands of the class `replay`. So no LISP, no script and nothing that reads a file ever runs from a record.
+3. One record may take 20 s and all together 3 minutes.
+4. The result leaves it as a drawing, and the worker is ended. The working engine opens that drawing like any file, with the rules for hostile input it already has (ADR-0005).
+5. Whatever goes wrong (crash, time, unknown command, wrong digest, withdrawn build): the last good version opens, the records are kept, and the person reads one line: "The last changes could not be opened. You see the drawing as it was at 14:05." That is all anybody ever notices.
+
+Mostly there is nothing to replay, because closing makes a snapshot. The recovery after a crash in the same tab stays as it is today: it replays what the same person did a moment ago. DWG files are read in a worker of their own in the same way (§8.5).
 
 ### 4. Strict separation
 
-**Owner of everything is a workspace.** Signing up makes a personal one. A company is another. There is no drawing without `tenant_id`.
+**Owner of everything is a workspace.** Signing up makes a personal one, in which the person is owner and holder at once. A company is another. There is no drawing without `tenant_id`.
 
 #### 4.1 Two walls
 
-**Server.** The workspace is in the path: `/api/v1/w/{workspace}/…`. The browser may *name* it, and the server looks up on every request whether this account belongs to it. The result is an `Access` value (account, workspace, role, allowed to write). Only the type `TenantTx` hands out database connections for content, and it can only be made from an `Access`. Every function on a drawing takes a `DrawingRef`, which only `open_drawing(tx, id)` makes. Forgetting the check does not compile.
+**Server.** The workspace is in the path: `/api/v1/w/{workspace}/…`. The browser may *name* it, and the server looks up on every request whether this account belongs to it. The result is an `Access` value. Only the type `TenantTx` hands out database connections for content, and it can only be made from an `Access`. Every function on a drawing takes a `DrawingRef`, which only `open_drawing(tx, id, action)` makes. Forgetting the check does not compile.
 
-**Database.** Row-level security on every table with `tenant_id`:
+**Database.** The wall inside the company is here as well, not only the one between companies:
 
 ```sql
 alter table drawings enable row level security;
 alter table drawings force  row level security;
-create policy tenant_only on drawings for all to bidcad_app
-  using      (tenant_id = nullif(current_setting('bidcad.tenant', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('bidcad.tenant', true), '')::uuid);
+create policy look on drawings for select to bidcad_app using (
+  tenant_id = (select bidcad.tenant()) and (
+       (holder_id = (select bidcad.account()) and (select bidcad.may('look', 'holder')))
+    or (select bidcad.may('look', 'owner'))));
+-- the same with 'edit' for insert and update (name, bin)
+
+create function bidcad.may(act text, rel text) returns boolean
+  language sql stable security definer set search_path = bidcad, pg_temp as $$
+  select exists (
+    select 1 from memberships m
+      join subscriptions s  on s.tenant_id = m.tenant_id
+      join drawing_rights r on r.action = act and r.relation = rel and r.status = s.status
+       and r.seat = exists (select 1 from seats where tenant_id = m.tenant_id and account_id = m.account_id)
+     where m.tenant_id = tenant() and m.account_id = account() and m.ended_at is null
+       and (rel = 'holder' or m.role = 'owner'))
+$$;
 ```
 
-`TenantTx::begin` runs `select set_config('bidcad.tenant', $1, true)` as its first statement. The value ends with the transaction, so a pooled connection never carries it on. Not set means empty, `nullif` makes it null, and no row matches. Foreign keys ignore row security, therefore they always contain the workspace: `foreign key (tenant_id, drawing_id) references drawings (tenant_id, id)`.
+`may` reads membership, seat and payment itself. The server says only *who* asks and *where*, never what role they have. `drawing_rights` is filled from the one file of permissions (§4.4).
+
+Records, history, versions and their files have the policy `exists (select 1 from drawings …)`. The policy of `drawings` applies inside it, so they inherit the wall. One condition is added: the holder sees them **from `holder_from_seq` on** (§6), the owner of the company all of them.
+
+`TenantTx::begin` sets workspace, account and session with `set_config(…, true)` as its first statement. The values end with the transaction, so a pooled connection never carries them on. Not set means null, and no row matches. Foreign keys ignore row security, therefore they always contain the workspace: `foreign key (tenant_id, drawing_id) references drawings (tenant_id, id)`.
 
 | Role | May | Pool |
 |---|---|---|
 | `bidcad_owner` | Owns the tables, runs migrations. Never used by the running server. | none |
-| `bidcad_app` | Content tables, and reading the company tables, under row security. No access to accounts, sessions, tokens. | 15 |
-| `bidcad_auth` | Accounts, sessions, AI connections, company tables. Of the content only `drawing_leases`, to grant and close them together with the session (§2.2, §3.3), and adding to `audit_log`. | 5 |
+| `bidcad_app` | Under row security: read content, make drawings, change their name, put them in the bin. Records, versions and files only through the functions below. No access to accounts, sessions, tokens. | 15 |
+| `bidcad_auth` | Accounts, sessions, AI connections, company tables, payments, adding to `audit_log`. **No content at all**; what a company does with drawings goes through the functions. | 5 |
+| `bidcad_rules` | Nobody can log in as it. It owns the functions and ignores row security inside them. | none |
 | `bidcad_backup` | Reads everything (`BYPASSRLS`), from the backup job only. | none |
 
-Row security holds for `bidcad_auth` too. In tables with `tenant_id` it sees only rows of the workspace **or** of the account set for this transaction (`bidcad.tenant`, `bidcad.account`). The account is needed because one login touches the memberships and leases of one person in several workspaces. An invitation link names its workspace, so that it can be looked up the same way.
+| Function | For | Does |
+|---|---|---|
+| `may(action, relation)` | the policies | see above |
+| `take_pen`, `append`, `begin_upload`, `finish_upload` | `bidcad_app` | §3.3 |
+| `end_session(session, reason)` | `bidcad_auth` | §2.3 |
+| `leave(account)`, `hand_over(drawings, account)` | `bidcad_auth` | §6 |
 
-Neither of the two roles the server uses owns a table, is a superuser or has `BYPASSRLS`. The server checks this at start and refuses to run otherwise.
+These functions are short, stand in one file, have a fixed `search_path`, and nobody may call them by default. They are what the outside review reads first. Row security holds for `bidcad_auth` too: in tables with `tenant_id` it sees only rows of the workspace **or** of the account set for this transaction. Neither of the two roles the server uses owns a table, is a superuser, has `BYPASSRLS` or is a member of `bidcad_rules`. The server checks this at start and refuses to run otherwise.
 
 #### 4.2 Nothing to guess
 
 - Public ids are random UUIDs (version 4). Version 7 would show when something was made. Order comes from `created_at`.
 - "Not yours" and "does not exist" are the same 404: same body, same path through the code.
-- Object keys are `t/<tenant>/<random>`. Equal files are stored once **only inside one workspace**. The server computes the hash itself and never answers "I have that already".
+- Object keys are `t/<tenant>/<random>`. Equal files are stored once **only inside one drawing**. Otherwise the space used, or the speed of an upload, would tell a person that a colleague has the same file.
 - Files are only served through the API, never by a public address of the storage.
 - Drawings have no public links in the first version.
+- **The program itself is in three folders.** `frame` (login, account, company, payment) is public. `app` (workbench and engine) is sent only to a session that may look at something, `use` (render, video, PDF) only to one that may use everything. The cookie decides that, because these files hold nothing of anybody. So whoever was invited without a seat gets the frame of the page, and the server sends nothing of the inside (R-80). The service worker deletes what it kept of `app` and `use` when the right ends.
 
 #### 4.3 A forgotten test fails the gate
 
 1. Routes can only be registered through the OpenAPI router (`utoipa-axum`), so a route that is not in the document does not exist. `cargo xtask layers` refuses `.route(` elsewhere, and `sqlx::query` outside the storage modules of `server-core`.
 2. `apps/server/tests/isolation/` (one file per area) holds one row per operation, per socket message and per MCP tool: how to call it with an id of somebody else.
-3. The test `every_operation_has_a_case` compares that table with the OpenAPI document, the enum of socket messages and `web-tools.json`. **Missing row or leftover row: failure.** Operations without any id (login, health) must be listed with a reason.
-4. Each row runs as: nobody, another person, a member of another company, a former member, a place that was closed, and the rightful owner. The owner must succeed, otherwise the row proves nothing. All others must get exactly what a random id gets.
-5. The two walls are tested **one at a time**: the server with a database role that ignores row security, and the database with raw queries under the wrong workspace.
-6. Another test reads the catalogue of PostgreSQL: every table with `tenant_id` has row security enabled and forced, a policy for each role that may touch it and none that is always true (except for the backup role, which needs none), and only composite foreign keys.
+3. The test `every_operation_has_a_case` compares that table with the OpenAPI document, the enum of socket messages, `web-tools.json` and `permissions.json`. **Missing row or leftover row: failure.** Operations without any id (login, health) must be listed with a reason.
+4. Each row runs as: nobody, another person, a member of another company, a colleague, an administrator, somebody invited without a seat, the owner without and with a seat, a former member, one who stopped paying, a place that was closed, and the rightful person. The rightful one must succeed, otherwise the row proves nothing. The others must get exactly what the file of §4.4 says, and for "nothing" exactly what a random id gets.
+5. The two walls are tested **one at a time**: the server with a database role that ignores row security, and the database with raw SQL as each of these persons against every table, without the server.
+6. Another test reads the catalogue of PostgreSQL: every table with `tenant_id` has row security enabled and forced, a policy for each role that may touch it and none that is always true, only composite foreign keys, no right to insert content for `bidcad_app`, and no function of `bidcad_rules` that everybody may call.
 7. In the gate a missing test database is a failure, not a skipped test.
+
+#### 4.4 One source of permissions (R-78)
+
+`crates/server-core/permissions.json` says who may do what. The server reads it, the migration copies `drawings` into the table `drawing_rights` of the database, and at start the server compares both and refuses to run when they differ.
+
+```json
+{ "drawings": [
+    { "status": ["active", "payment_failed"], "who": "holder", "seat": true,  "may": ["look", "download", "edit", "use"] },
+    { "status": ["active", "payment_failed"], "who": "owner",  "seat": true,  "may": ["look", "download", "edit", "use"] },
+    { "status": ["active", "payment_failed"], "who": "owner",  "seat": false, "may": ["look"] },
+    { "status": ["read_only", "disputed"],    "who": "holder", "seat": true,  "may": ["look", "download"] },
+    { "status": ["read_only", "disputed"],    "who": "owner",  "seat": "any", "may": ["look", "download"] } ],
+  "operations": {
+    "drawings.append":  { "drawing": "edit", "pen": true },
+    "versions.content": { "drawing": "look" },
+    "ai.allow":         { "drawing": "use", "extra": ["key"] },
+    "people.invite":    { "role": ["owner", "administrator"], "extra": ["password", "usual browser"], "once": true },
+    "people.role":      { "role": ["owner"], "extra": ["password", "usual browser"], "once": true } } }
+```
+
+These five lines are R-76, R-80 and R-81. **Who is in no line gets nothing.** `look` is to see it on the screen, `download` to get the saved file, `edit` to change it, `use` everything else: exporting, printing, rendering, video, the AI. The one difference that may surprise: an owner without a seat only looks while the company pays, but may also download after it stopped, because then the drawings are theirs and there is no other way out (R-81).
+
+- Each operation also says which extra proof it needs: `key` (a signature over this very request, §2.1; the person notices nothing), `password` (typed again), `usual browser` (§1). Password and usual browser are asked for buying and cancelling, roles, invitations, somebody leaving and passing drawings on. It lists the tables it touches and the fields each role sees.
+- With every object the server sends the operations this person may do on it (`can: [...]`). The interface shows exactly these and **contains no name of a role**.
+- `look` and `download` are the same bytes for the database, because what is shown has to be sent. The difference is made by the routes and in the engine.
+- **The engine keeps to it too.** The worker that hosts the engine gets the rights when it opens a drawing. Without `edit` and `use` it runs only commands marked `look` in the list of §5.6 (moving the view, layers on and off for oneself, measuring, searching) and refuses everything else, however it was started: menu, command line, script or AI. Hidden buttons are the convenience, this is the rule.
+- **What a changed client can still do on its own computer:** whoever may look has the drawing in their browser, and a downloaded file opens in any program. With a changed client they could edit, print or render *their own copy*. What they cannot do is save it in BidCad, use the AI, get the modules of `use` anew, or see one drawing more than the server allows.
+
+**Three tests.** (1) `permissions_server_and_sql_agree`: every combination runs against the server and, separately, in SQL; both must equal the file. (2) `visible_works_hidden_is_refused`: a browser opens every screen as each kind of person, every visible control must work, and every operation not offered is called directly and must be refused. (3) `permissions_by_hand`: a dozen sentences written by hand and never generated from the file, such as "an administrator never reads the drawing of a colleague" and "whoever has no seat reads nothing, the owner excepted". Without it one wrong line would open both walls and all generated tests would agree.
 
 ### 5. The AI connection
 
@@ -330,7 +491,7 @@ Neither of the two roles the server uses owns a table, is a superuser or has `BY
 
 > **Allow {AI} to work on your drawing?**
 >
-> **It can** see the drawing you have open, and draw in it. You can undo every step.
+> **It can** see the drawing you have open, and draw in it. BidCad keeps the drawing as it was before.
 > **It cannot** open your other drawings or the files of your computer, and it cannot delete or share a drawing.
 >
 > **What {AI} reads of your drawing is sent to the company of that AI.** What happens to it there is decided by your agreement with that company, not by BidCad.
@@ -340,11 +501,12 @@ Neither of the two roles the server uses owns a table, is a superuser or has `BY
 >
 > **[Allow]** [Do not allow]
 
-One of these lines is added when it applies:
+*Allow* can be pressed one second after the page is visible and in front, and that second starts again when the window changes. So a double click begun on another page does not land on it. One of these lines is added when it applies:
 
 | When | Text |
 |---|---|
-| The answer goes to a program on this computer | "This is a program on your computer. Allow it only if you have just connected it yourself." |
+| The answer goes to another address than {domain} | "The answer goes to **{address}**, which is not the same. If you do not know it, choose **Do not allow**." |
+| The answer goes to a program on this computer | "The answer goes to a program on your computer (**{address}**). Allow it only if you have just connected it yourself." |
 | "Your AI" was not opened in BidCad during the last 15 minutes | "You did not start this in BidCad. If somebody sent you a link, choose **Do not allow**." |
 | Another AI is connected | See below; it replaces the buttons |
 
@@ -360,36 +522,38 @@ While it works: "{AI} is drawing … **[Stop]**".
 |---|---|---|
 | **BidCad is closed**, or nobody is logged in | Nothing, it is closed | "BidCad is not open. Please open BidCad, log in and open your drawing. Then ask me again." |
 | Open, but the tab does not answer | Nothing | "BidCad is not answering. Please click on the BidCad window so that you can see your drawing. Then ask me again." |
-| Logged in again, not confirmed yet | "**Go on with {AI}?** It can see this drawing and draw in it. What it reads is sent to the company of that AI. **[Go on]** [Not now] [Remove]" | "BidCad is waiting for you. Please go to BidCad and choose Go on. Then ask me again." |
-| Nobody touched BidCad for 60 minutes | "**Are you still there?** {AI} is waiting for you. **[Go on]**" | The same as above |
+| Logged in again, not confirmed yet | "**Go on with {AI}** ({domain})**?** It can see this drawing and draw in it. What it reads is sent to the company of that AI. **[Go on]** [Not now] [Remove]" | "BidCad is waiting for you. Please go to BidCad and choose Go on. Then ask me again." |
 | **Another AI asks to be connected** | "**{Old AI} is already connected.** Only one AI can work with your account at a time. If you allow {New AI}, {Old AI} is disconnected. **[Use {New AI}]** [Keep {Old AI}]", under the text of step 3 | – |
 | The AI that was replaced asks again | Nothing | "Another AI is connected to this BidCad account now. Only one can work at a time. To use me again, connect me again in BidCad under Your AI." |
 | No drawing open | Nothing | "No drawing is open in BidCad. Please open one. Then ask me again." |
 | Another drawing in front | "{AI} works on *Plan A*. **[Work on this one instead]**" | "You are looking at another drawing in BidCad. Go back to Plan A, or choose Work on this one instead." |
 | The person is in the middle of a command | Nothing | "You are in the middle of something in BidCad. Finish it, then ask me again." |
 | Membership not paid | "Your AI can work again when the membership is paid." | "The BidCad membership is not paid. You can open and download your drawings, but I cannot work on them." |
+| Owner of a company without a seat | "Your AI can work here when you have a place of your own." | "You can look at this drawing, but you have no place of your own in BidCad. I cannot work on it." |
 
 What we cannot word: when a permission is gone for good, the AI's own program shows its own message and offers to connect again. For the 10 minutes after a replacement the old token therefore still gets the explanation above, and nothing else.
 
 #### 5.2 Signing in
 
-- `/mcp` is the resource. `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server` describe it. BidCad is its own, minimal authorization server: authorize, token, revoke. One scope, `drawing`.
-- Authorization code with PKCE S256 only. `resource` is required and must be the address of `/mcp`. The answer carries `iss`. Redirect addresses must match exactly; for loopback addresses only the port may differ (RFC 8252).
-- **Clients** identify themselves by a client ID metadata document. The server fetches it over HTTPS from public addresses only (checked after resolving, and connected to that same address), without following redirects, 10 KiB and 5 s at most. Dynamic registration stays available behind a switch for older clients; an entry that is not used within an hour is deleted.
-- **The question** of §5.1 is a page of BidCad and needs a live session and its place pass. No codes to type, because those are easy to obtain by fraud. `{domain}` is the host of the metadata document, or of the redirect address for a client that registered itself; it is always shown, because anybody can choose a name.
+- `/mcp` is the resource. Without a valid token it answers 401 with `WWW-Authenticate` and `resource_metadata`. `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server` describe it, with `code_challenge_methods_supported: ["S256"]`, `authorization_response_iss_parameter_supported` and `client_id_metadata_document_supported`. BidCad is its own, minimal authorization server: authorize, token, revoke. One scope, `drawing`.
+- Authorization code with PKCE S256 only, used once within 60 s. `resource` is required and must be the address of `/mcp`. The answer carries `iss`. Redirect addresses must match exactly; for loopback addresses only the port may differ (RFC 8252).
+- **Clients** identify themselves by a client ID metadata document. The server fetches it over HTTPS from public addresses only (checked after resolving, and connected to that same address), without following redirects, 10 KiB and 5 s at most. Its `client_id` must be exactly the address it came from. The name is cut to 40 characters, letters, digits, spaces and `. - _` only, so that it cannot imitate one of our sentences. Registration of older clients is not in the first version (§11).
+- **The question** of §5.1 needs a live session and is answered with a proof over this very request (§2.1). No codes to type, because those are easy to obtain by fraud. Both hosts, of the document and of the redirect address, are shown, because anybody can choose a name and well-known sites also store documents of strangers.
+- **Small windows.** Some websites open the sign-in in a small window and need its link back to them, which our opener policy `same-origin` cuts. The page with the question is therefore a document of its own, without the engine, with policy `unsafe-none` and `frame-ancestors 'none'`. **The login keeps `same-origin`**: with the link intact, the website behind the window could exchange the login page for a false one while the person types. Whoever has to log in first presses "connect" once more in their AI.
 
 #### 5.3 Two locks
 
 | Lock | Opened by | Closed by |
 |---|---|---|
-| **Permission** (`ai_connections`, refresh token) | The question of §5.1, the first time | Disconnect, 30 days unused, change of password or mail, misuse, another client connected |
-| **Activation** (`active_session`) | One click in **each** new session: "Go on with {AI}?" | The end of that session, in the same transaction; 60 minutes (configurable) without any input of the person in BidCad |
+| **Permission** (`ai_connections`, refresh token) | The question of §5.1, the first time | Disconnect, 30 days unused, a raised `epoch` (§1), misuse, another client connected |
+| **Activation** (`active_session`) | One click in **each** new session: "Go on with {AI}?" | The end of that session, in the same transaction |
 
-A token by itself opens nothing. A call works only if the permission is valid, the connection is activated in the session that is live now, and the tab is present. This is easy (no new sign-in every day) and ends with the session (R-69).
+A token by itself opens nothing. A call works only if the permission is valid, the connection is activated in the session that is live now, and the tab is present. This is easy (no new sign-in every day) and ends with the session (R-69), at the latest after 12 hours without activity of the person (§2.4). The pause after 60 minutes of the earlier design is gone: it would have stopped long work for no gain.
 
 - **One connection per account**, by a unique index as in §2. A second client is told on the BidCad screen what is connected and since when, and must be confirmed.
-- Access token: opaque, 10 minutes, only its hash is stored, valid only for `/mcp`. Refresh token: rotated at each use, with the rule of reuse of §2.1. Reuse revokes the whole permission.
-- Company: the seat, not only the account, must be valid. Read only memberships have no AI connection.
+- **Access token**: opaque, 10 minutes, only its hash is stored, valid only for `/mcp`.
+- **Refresh token**: opaque and random, each used once. AI clients sometimes renew twice at the same moment, or lose the answer. So for **30 s** a repeat gets **another** successor, a sibling. As soon as one sibling is used, the others are dead. Whoever shows a dead sibling, or an old token after the 30 s, proves that two copies exist: the whole permission is revoked and the person is told. A thief who renews and waits therefore holds a sibling that the real AI has killed, or makes the real AI show an old token. The price: an AI that lost an answer for longer than 30 s has to be connected again.
+- The right `use` on this drawing is asked **at every call**, not only at the activation.
 
 #### 5.4 Transport
 
@@ -397,7 +561,7 @@ A token by itself opens nothing. A call works only if the permission is valid, t
 - `Host` must be ours. A request with any `Origin` other than ours gets 403. No cross-origin headers. The cookie is never looked at on `/mcp`.
 - `tools/list` is answered from the data file, with or without an open tab.
 
-#### 5.5 One call
+#### 5.5 One call, and no rate limit
 
 1. The AI client asks `drawing_info` and gets a **drawing handle** (random, valid for this activation and this drawing). Every other tool needs it, and every answer names the drawing.
 2. Calls go to the tab marked **"AI works here"**, at first the one in which it was activated, and to the drawing that was in front then. If the person brings another drawing to the front, nothing runs and the AI is told so. Only the person moves the mark. The AI never slips into another drawing.
@@ -409,27 +573,34 @@ A token by itself opens nothing. A call works only if the permission is valid, t
 |---|---|
 | No live session, not activated, wrong drawing, person busy, not paid | The texts of §5.1. `not-run` |
 | No tab present, or it does not take the call within 5 s (closed, asleep, frozen) | "BidCad is not answering …" (§5.1). `not-run` |
-| Socket broken after the tab took the call | `may-have-run`. A changing call is never sent twice; the text says to look at the drawing first. |
+| Socket broken after the tab took the call | `may-have-run`. A changing call is never sent twice (§8.2); the text says to look at the drawing first. |
 | Time over | 30 s, or 120 s with progress for tools marked `long`. The tab stops where the engine can, and takes the step back. |
 | Cancelled (the client closes the answer) | Not started: dropped. Running: as above. |
 
-**Limits:** request 1 MiB, text 256 KiB (longer lists in pages), picture 1600 px and 2 MiB, one call at a time and 4 waiting, 120 calls and 6 pictures a minute. Pictures travel as one binary message from the tab, stay in memory until they are sent, and are never stored.
+**There is no limit per minute, hour or day (R-87).** An AI works as fast as the engine on the person's own computer can. What stays is order and memory, not a rate:
 
-**On screen:** a strip with the client's name and what it is doing, *End* always visible. The log keeps time, tool, drawing and outcome, never the content.
+- **One after the other.** Two calls into one drawing at the same moment would mix, so the calls of one account run in the order they came.
+- **Size** of one request 1 MiB, of one text 256 KiB (longer lists in pages), of one picture 1600 px and 2 MiB. Pictures travel as one binary message from the tab, stay in memory until they are sent, and are never stored.
+- **Whoever is too fast waits, and is not refused.** The server reads the body of a call only when its turn comes and there is room: 16 calls of one account are held, and 64 MB for all accounts together. Everything beyond waits unread in its connection, where it costs the sender's memory and not ours. A call that waits longer than 15 s gets a sign of life, so that nothing in between closes it.
+- **AI calls have their own small line to the database** (3 connections). Saving and logging in never wait behind them.
+
+**What an endless loop costs.** One call has to go from the AI to the server, to the tab and back before the next one starts. With 60 ms for that journey no account passes about 17 calls a second, however hard its AI tries. Each costs the server one short look into the database and one message in each direction; assumed half a millisecond, that is 1 % of one core. A hundred endless loops at the same moment would need about one core. The heaviest loop asks for pictures: about 3 a second of 150 KB, half a megabyte per second in and out; P15.19 checks what the hosting company includes. The real load is on the computer of the person whose AI loops, and they see it and press *Stop*. P15.13 measures these numbers; they are estimates here.
+
+**On screen:** a strip with the client's name and what it is doing, *End* always visible. The log keeps tool, drawing, outcome and number **per minute**, so a loop makes one line a minute and not a thousand. Never the content.
 
 #### 5.6 The list of what is allowed
 
-One file, `crates/mcp/web-tools.json`, says everything, and it is the only thing a reviewer has to read:
+One file, `crates/mcp/web-tools.json`, says everything, and it is the only thing a reviewer has to read. The server takes this file and nothing else of `crates/mcp` (§8.5):
 
-- **Tools**: name, effect (`read`, `draw`, `confirm`), `long`, schema limits.
-- **Commands**: *every* command of the registry with `allow` or `refuse` and a reason, and for allowed ones the parameters that are refused.
+- **Tools**: name, description and schema (written into it from `crates/mcp`, a test compares), effect (`read`, `draw`, `confirm`), `long`, limits.
+- **Commands**: *every* command of the registry with `allow` or `refuse` for the AI and a reason, for allowed ones the parameters that are refused, and the mark `look` for those that also run without the right to edit (§4.4).
 
 A tool or command that is not in the file does not exist on the web. A test compares file and registry in both directions and fails when either has something the other does not.
 
 | | Tools |
 |---|---|
 | `read` | `drawing_info`, `query_entities`, `find_text`, `list_commands` (allowed ones only), `picture` (what `render` does, without a path), `model_help`, `model_read`, `model_list`, `model_schedule` |
-| `draw` | `execute`, `model_apply`, `model_from_plan`, `model_storeys`, `model_check` (it can repair), `model_views` (it makes them), `undo_last` (only its own last step) |
+| `draw` | `execute`, `model_apply`, `model_from_plan`, `model_storeys`, `model_check` (it can repair), `model_views` (it makes them), `undo_last` (only its own last step, by the helper of §5.5 and not by the command) |
 | Not on the web | `command_line`, `script`, `new_drawing`, `open`, `save`, `cancel`, `screenshot`, `ui_inspect`, `ui_click`, `model_render`, `model_export`, `model_video`, `model_video_preview` |
 
 `path` is refused in every tool. Commands refused, found in `crates/engine`:
@@ -440,15 +611,18 @@ A tool or command that is not in the file does not exist on the web. A test comp
 | Read a file through a parameter | `insert` (file), `picture.add` and `model3d.apply` (`path`), `new` (template), `hatch` and `hatch.patterns` (pattern file), `pagesetup` and `-pagesetup` (import) |
 | Write or hand out a file | `qsave`, `saveas`, `wblock`, `export`, `-export`, `exportpdf`, `plot`, `publish`, `pdfbook`, `export3d`, `render3d`, `model3d.tour.video`, `model3d.tour.sheet`, `tableexport`, `dataextraction`, `eattext`, `audit`, `document.bytes`, `plottermanager`, `-plottermanager` |
 | Run other code | `script`, `lisp`, `appload`, `lisp.entmake`, `lisp.entmod`, `lisp.entdel` |
+| **Take away the way back** | `undo`, `u`, `redo`, `mredo` (`undo` can switch the history off and empty it) |
 | Leave the drawing, or change what belongs to the person | `new`, `close`, `closeall`, `document.switch`, `share`, `options`, `fonts.remove`, `setvar` for settings of the profile, the clipboard commands |
 
-The engine itself has no command that uses the network. Only `crates/film` starts another program, and it is native only and not part of the web build. The list above was made by reading; the file is complete only when the test of the registry passes, and P15.9 builds it.
+The engine itself has no command that uses the network. Only `crates/film` starts another program, and it is native only and not part of the web build. The list above was made by reading; the file is complete only when the test of the registry passes, and P15.9a builds it.
 
 `execute` is checked **twice**: by the server before it relays, and by the tab before it runs. A nested form (`execute` that starts another command by name) is checked the same way.
 
 #### 5.7 Text in a drawing is not to be trusted
 
-A drawing from a third party can contain text that tells the AI what to do. BidCad cannot prevent an AI from believing it. So the limit is **what it can reach at most**: read the one drawing the person chose, and change it in steps that can be undone. It cannot reach another drawing, a list of drawings, a file, an address, a message, an account or a setting. Text from the drawing is returned as data in its own fields, with a note in the tool's description. The automatic version before the first change by an AI (§3.2) is the last safety net.
+A drawing from a third party can contain text that tells the AI what to do. BidCad cannot prevent an AI from believing it. So the limit is **what it can reach at most**: read the one drawing the person chose, and change it. It cannot reach another drawing, a list of drawings, a file, an address, a message, an account or a setting. Text from the drawing is returned as data in its own fields, with a note in the tool's description.
+
+**The way back is the version `before_ai`, not the undo history.** It is made before the first change in **each drawing and each activation**, on the server, where no AI reaches it. Undo alone would not do: it ends after 2,000 steps, which a busy AI fills. The screen therefore promises the version, not the undo.
 
 **Deleting and sharing**: the first version offers the AI no tool for either. If one is ever added, its effect must be `confirm`: the BidCad screen asks, and without a click within 60 s it is `not-run`. The test of the file refuses such a tool with any other effect.
 
@@ -460,8 +634,8 @@ A drawing from a third party can contain text that tells the AI what to do. BidC
 |---|---|---|---|
 | What the person does | Copies a secret text into the AI | Installs something and keeps it up to date | Copies an address, logs in, allows |
 | What a thief needs | The text, once | Control of the computer. A key in the hardware could not be copied at all | The refresh token, **and** the owner logged in with the connection confirmed at that moment |
-| How long a stolen one works | Until somebody notices | – | Until the real AI renews its own, about 10 minutes while it is in use. If it is idle, until it is used again or the person ends the session |
-| Passing it to others | Trivial and invisible | Harder, but a program on a customer's computer can be copied and changed | Copies find each other out. One relay for many people is not found out, only limited (§9.1) |
+| How long a stolen one works | Until somebody notices | – | Until the real AI renews its own, about 10 minutes while it is in use. Waiting does not help the thief (§5.3). If the real AI is idle, until it is used again or the person ends the session |
+| Passing it to others | Trivial and invisible | Harder, but a program on a customer's computer can be copied and changed | Copies find each other out. One relay for many people is not found out (§9.1) |
 | Ending with the session | No | Only if the server decides it anyway, as here | Yes |
 | Works with AI programs on the web | With some | **No**, they cannot reach a program on the computer | Yes |
 | What it leaves open | Nearly everything | Installing on every system, one more thing that can be attacked, and the owner excluded installers (R-62). It does **not** help against a deceived AI | The gaps below |
@@ -472,49 +646,66 @@ A program of our own would really be better at one thing: a key that cannot be c
 
 | Gap | Why it stays | Limit | Test |
 |---|---|---|---|
-| A stolen token works in parallel for a while | The token lies with the AI program or its company | One open drawing, one call at a time, visible on screen, every step undoable, until the next renewal shows two copies | `stolen_token_reaches_one_open_drawing`, `refresh_reuse_revokes_all` |
-| One relay serves many people | From outside it looks like one AI | §9.1, third case | `one_connection_one_call`, `idle_person_pauses_ai` |
-| What the AI reads leaves BidCad | That is what the person asks it to do | Only the open drawing, and only after reading the sentence of §5.1 | `permission_text_is_complete`: the sentence is there, in both languages, before the button can be pressed; `log_names_every_read` |
+| A stolen token works in parallel for a while | The token lies with the AI program or its company | One open drawing, one call after the other, visible on screen, the version before it kept, until the next renewal shows two copies | `stolen_token_reaches_one_open_drawing`, `patient_refresh_copy_is_found` |
+| One relay serves many people | From outside it looks like one AI | §9.1, third case | `one_connection_one_call` |
+| What the AI reads leaves BidCad | That is what the person asks it to do, and a company cannot switch it off (R-79) | Only the open drawing, and only after reading the sentence of §5.1. The owner of a company sees which AI read which drawing (§6) | `permission_text_is_complete`: the sentence is there, in both languages, before the button can be pressed; `log_names_every_read` |
 | A drawing deceives the AI | No method known today prevents it | Reach of §5.7. **Outside BidCad the AI may have other tools** (mail, web) and could send what it read there; we cannot see or stop that | `hostile_drawing` for our side only. The manual says it plainly |
-| The person allows a stranger's program | Names can be imitated | Domain always shown, warning when it was not started in BidCad, works only while the person is there | `permission_shows_domain_and_target`, `unasked_request_warns` |
+| The person allows a stranger's program | Names can be imitated | Both addresses shown, warning when they differ and when it was not started in BidCad, works only while the person is there | `redirect_host_is_shown`, `unasked_request_warns` |
 | A mistake of our own in the sign-in | It is our code | Small, standard, one scope | Conformance tests, and the outside review of §9.4 |
 
 ### 6. Companies
 
-> **To be changed (owner, 2026-12-24, R-75 to R-79), together with the results of the security review:** the owner of a company sees all its drawings, everybody else (administrators too) only their own, also at the level of the database; whoever has no seat sees and opens nothing, the owner included, except people, seats and payment; one table of permissions feeds server and interface; no refunds; no switch against the AI. The table below still shows the earlier design.
+| | Owner with a seat | Owner without | Administrator | Member | Invited, no seat |
+|---|---|---|---|---|---|
+| Drawings of the company | all: look and edit | all: look | own ones | own ones | none |
+| Export, print, render, AI | yes | no | on own ones | on own ones | no |
+| Put a drawing in the bin | all | no | own ones | own ones | no |
+| Pass drawings to another person | yes | yes | no | no | no |
+| See people and seats, invite, give and take back seats | yes | yes | yes, not the owner's and not other administrators' | no | no |
+| Name administrators, buy seats, pay, close the company | yes | yes | no | no | no |
+| Read the log | everything | everything | people and seats, without names of drawings | no | no |
 
-| | Owner | Administrator | Member |
-|---|---|---|---|
-| Open and edit the company's drawings, with a seat | yes | yes | yes |
-| Delete a drawing (bin) | yes | yes | own ones |
-| Invite, give and take back seats | yes | yes | no |
-| Name administrators, buy seats, pay, close the company | yes | no | no |
+A company has **one owner** (a unique index), so "the last owner leaves" cannot happen. Roles, the owner's seat and invitations with a role are checked by a trigger in the database as well: only the owner changes them.
 
-- Managing and paying need no seat; drawing does. Every member sees every drawing of the company. A finer rule would go into `open_drawing` alone.
-- **Invite:** by mail, 7 days, tied to that address. Whoever has an account logs in and accepts; whoever has none signs up first. The seat is reserved meanwhile.
-- **Take back:** one transaction ends the membership, the seat, and the live session with its AI connection, by the path of §2.3. The 5 seconds to append still count, because that work belongs to the company. The session is always ended, also when the person was in their own workspace: one rule, no exceptions to test.
-- **Work of a former member that comes back late** is not accepted, and the key of that workspace is not given out any more. If it matters, an administrator gives the seat back to the same person, which is always allowed.
-- **Change of a seat:** a seat can go to a *different* person once in 30 days (configurable), counted from the last acceptance. Taking back is always immediate. An invitation that nobody accepted does not count.
-- **Last owner** cannot leave, be removed or lose the role. It is checked while the row of the company is locked, so two owners cannot leave at the same time.
-- **Own membership and a company seat with one mail:** one account, one password, **one live session**. The person switches the workspace inside it, and it never counts as a second place. When the seat is taken back, the personal workspace and its membership stay. Moving a drawing from the company to a personal workspace is not offered; downloading is, because an open drawing can always be copied.
+- **Whoever was invited and has no seat** sees the frame of the page: the name of the company, their own account, and "You have no place yet. Ask {owner}." The server sends nothing else, neither names of drawings nor of people, nor the program (§4.2).
+- **Invite:** a notice by mail, or the same link sent any other way. 7 days, tied to that address, for members only unless the owner invites. Whoever has an account logs in and accepts; whoever has none signs up first. An invitation remembers who wrote it and **dies when that person leaves or loses the role**. So nobody can invite their own private address on the way out.
+- **Somebody leaves (R-85): one step, one transaction.** The page asks two things at once:
+
+> **{name} leaves**
+> Their place goes to: [a person of the company / a new address / nobody yet]
+> Their 34 drawings go to: [the same person / somebody else / stay with me]
+> They are logged out now. Everything they saved stays in the company. **[Done]**
+
+  `leave(account)` ends membership, seat, invitations and session, takes every drawing from them (`holder_id` empty), and gives seat and drawings to the chosen person if the **owner** does it. The seat of the receiver is locked meanwhile, so it cannot be taken away in the same moment.
+- **When an administrator does it**, the second question is replaced by "Their drawings wait for {owner}, who passes them on." The seat changes hands at once and the new person can start with an empty list. The owner finds a line in BidCad: "{name} left. 34 drawings are waiting. {administrator} gave the place to {new name} ({mail}, in the company since today). **[Give them to {new name}]** [Somebody else] [Keep them]". The click is sent with a proof over exactly this list and this person (§2.1), so a stolen pass cannot do it.
+- **Drawings never follow a seat.** Giving the seat back to the same person, a second account, or a mailbox taken over after somebody left brings nothing, because the drawings have no holder until the owner names one. That closes the detour of finding 5.
+- **What the receiver sees:** the drawing as it is now and everything from then on. Older versions, and texts and files deleted long ago, stay visible to the owner of the company alone, by one number (`holder_from_seq`, the newest version at that moment) that the policy of the database reads. The owner can open the past to the receiver, drawing by drawing. Passing on works back again in the same way, asks for the password outside the step above, and is written to the log and sent as a notice.
+- **Work that a former member did without network** is not accepted, and the key of that workspace is not given out any more. If it matters, the owner gives that person a seat and that drawing again; the work then arrives as a separate version.
+- **Change of a seat:** a seat goes to a *different* person at most once in 30 days, counted from the last acceptance. Taking back is always immediate. An invitation that nobody accepted does not count. The owner may always take a seat for themselves, and that step does not restart the count. Whoever changes the mail address of an account to pass on a seat is not stopped; the change is shown to the owner in the log.
+- **Own membership and a company seat with one mail:** one account, one password, **one live session**. The person switches the workspace inside it, and it never counts as a second place. When somebody leaves the company their session always ends, also when they were in their own workspace: one rule, no exceptions to test. The personal workspace and its membership stay.
+- **The AI of the people cannot be switched off (R-79).** Said before buying: "The people of your company can connect their own AI to the drawing they have open. What it reads is sent to the company of that AI. You see in the log which AI read which drawing."
 
 ### 7. Memberships
 
 ```
 pending ──paid──▶ active ──payment fails──▶ payment_failed ──7 days──▶ read_only
-                    ▲                             │                        │
+                    ▲ │                           │                        │
+                    │ └──charge disputed──▶ disputed                       │
                     └──────────── paid ───────────┴────────── paid ────────┘
 ```
 
-| State | Log in | Open, download | Edit, upload, AI |
-|---|---|---|---|
-| `pending` (never paid) | to pay | nothing there yet | no |
-| `active` | yes | yes | yes |
-| `payment_failed` (7 days, configurable) | yes, with a notice to who pays | yes | yes |
-| `read_only` | yes | yes, in every format, also when that needs a conversion | no |
+| State | Look, download the saved file | Everything else |
+|---|---|---|
+| `pending` (never paid) | nothing there: only the page to pay | no |
+| `active` | yes | yes |
+| `payment_failed` (7 days) | yes | yes, with a notice to who pays |
+| `read_only` | yes, what is theirs | no: no editing, no exporting, no rendering, no AI |
+| `disputed` | the same as `read_only`, at once | no |
 
-- Cancelling keeps `active` until the end of what was paid, then `read_only`. There is no free plan and there are no levels.
-- When a membership becomes `read_only` while someone is drawing, open leases close by §2.3, with the notice and nothing lost.
+- In a company "what is theirs" is: for the owner every drawing of the company, for the others their own, if they had a seat. Enforced in server, database and engine (§4.4).
+- When a membership becomes `read_only` while someone is drawing, the pen closes by §2.3 with the last work saved. The session stays.
+- Cancelling keeps `active` until the end of what was paid. There is no free plan and there are no levels.
+- **No refunds (R-75)**, said above the button: "You pay for one year, until 24 December 2027. There are no refunds." A charge that was taken **twice by mistake** is not a refund in this sense and is given back.
 - **Prices** (R-71), per person, the same for a seat of a company, in US dollars whatever the country:
 
 | Month | Quarter | Year |
@@ -530,204 +721,379 @@ pending ──paid──▶ active ──payment fails──▶ payment_failed �
   { "id": "2026-year",    "period": "year",    "cents": 249000 } ] }
 ```
 
-- The browser sends only period and number of seats. The server makes the amount, and afterwards compares it with what the provider says was charged; a difference stops the activation and raises an alarm.
 - No levels, no trial, no discount codes, no offer for first customers. There is no field for any of them.
 - A company has one period and one renewal date. A seat bought in between costs the remaining days: `cents × days left / days of the period`, rounded half up to a cent. Example: a yearly seat with 100 of 365 days left costs 682.19. A seat given up ends at the next renewal.
-- **The provider is behind one trait** and is not chosen here:
+- **Every payment is an order of ours first** (`payment_orders`): what, how many seats, net amount, currency. The browser sends only period and number of seats; the server makes the amount. The number of the order goes to the provider and comes back with every message, so a payment always pays exactly its own order. Seats exist only once the order is paid. At most one order per workspace is open: a second purchase page shows the same one, and changing it cancels the old one first.
+- The server compares **net amount and currency**. Tax is added by the provider and is no difference. A real difference stops the activation and raises an alarm.
+- **The provider is behind one trait** and is not chosen here. It must accept a key of ours against double requests, return our order number, sign its messages, list payments by day, and show net and tax apart. If one of these is missing, it is not taken.
 
 ```rust
 trait PaymentProvider {
-    async fn checkout(&self, order: &Order) -> Result<Url, PaymentError>;
-    async fn change_seats(&self, id: &ProviderId, seats: u32) -> Result<(), PaymentError>;
-    async fn cancel_at_period_end(&self, id: &ProviderId) -> Result<(), PaymentError>;
+    async fn checkout(&self, order: &Order) -> Result<Url, PaymentError>;         // key: order id
+    async fn change_seats(&self, order: &Order) -> Result<(), PaymentError>;      // key: order id
+    async fn cancel_at_period_end(&self, id: &ProviderId, key: &Key) -> Result<(), PaymentError>;
     async fn state(&self, id: &ProviderId) -> Result<ProviderState, PaymentError>;
+    async fn payments_of(&self, day: Date) -> Result<Vec<ProviderPayment>, PaymentError>;
     fn verify(&self, headers: &HeaderMap, raw_body: &[u8]) -> Result<ProviderEvent, PaymentError>;
 }
 ```
 
 - The provider keeps cards, invoices and taxes. BidCad never sees a card number.
-- **Messages from the provider:** the signature is checked over the raw bytes before anything is parsed. The event id is unique in the database, so a repeated message is answered 200 and does nothing. The message is only a hint: a job then asks `state()` and stores that, so the order of arrival does not matter. The same job runs once a day for everyone, for lost messages.
+- **Messages from the provider** are only a hint. The signature is checked over the raw bytes before anything is parsed, then a job asks `state()` and stores that. Two such jobs could overtake each other, so each takes a number from the subscription **before** it asks and stores its answer only if no younger number was given out meanwhile. How messages, orders and activation meet without anything happening twice is in §8.2.
 - A `FakeProvider` with the same contract tests is used in development and in the tests.
 
 ### 8. Where things live
 
 | Part | Holds |
 |---|---|
-| `crates/server-core` | Accounts, places, workspaces, drawings, companies, memberships, connection, relay. Traits for mail, payment, storage and clock. No HTTP. |
+| `crates/server-core` | Accounts, places, workspaces, drawings, companies, memberships, connection, relay. Traits for mail, payment, storage, clock, presence and messages between processes. No HTTP. |
 | `apps/server` | HTTP routes, socket, `/mcp`, configuration, jobs. One process. |
-| `crates/server-core/migrations` | Schema `bidcad`, roles, policies. |
-| `crates/mcp/web-tools.json` | §5.6. Descriptions and schemas of tools stay in `crates/mcp`, shared with the local server. |
+| `crates/server-core/migrations` | Schema `bidcad`, roles, policies, the functions of §4.1 in one file. |
+| `crates/server-core/permissions.json` | §4.4. |
+| `crates/mcp/web-tools.json` | §5.6. |
+| `crates/web-protocol` | New and small: the messages of `/ws/place` and the types of the API, generated for TypeScript. Depends on no other crate of ours. |
 | `packages/api-client` | Types from the OpenAPI document, place proof, socket, uploader. |
-| `packages/engine-client` | Journal per drawing, sealed. Runs the calls of the AI in the engine. |
+| `packages/engine-client` | Journal per drawing, sealed. The engine for opening (§3.7). Runs the calls of the AI in the engine. |
 | `packages/workbench` | Pages and notices. |
+
+#### 8.1 Tables, routes, messages
 
 **Tables** (all with `created_at`; † = `tenant_id` and row security):
 
 | Table | Columns that matter |
 |---|---|
-| `accounts` | id, mail (unique without case), mail_confirmed_at, password_hash, name, locale, vault_salt |
-| `mail_tokens` | hash, account_id, purpose, payload, expires_at, used_at |
+| `accounts` | id, mail (unique without case), mail_confirmed_at, password_hash, name, locale, vault_salt, **epoch** |
+| `known_browsers` | hash, account_id, since, usual_from, epoch, failures, struck_at |
+| `mail_tokens` | hash, account_id, purpose, payload, epoch, expires_at, used_at |
 | `mail_outbox` | id, to, template, values, attempts, next_at, sent_at |
-| `guess_counters` | subject (known browser, account, network), window_start, failures |
-| `login_tickets` | hash, account_id, stage, public_key, expected_session, expires_at, used_at |
-| `sessions` | id, account_id, cookie_hash, public_key, binding, chain_hash, previous_chain_hash, chain_used, browser, system, last_seen_at, ai_page_at, expires_at, ended_at, end_reason |
+| `guess_counters` | subject (account, network), window_start, failures |
+| `login_tickets` | hash, account_id, stage, public_key, expected_session, epoch, expires_at, used_at |
+| `sessions` | id, account_id, cookie_hash, public_key, binding, chain_hash, recent_proofs (8), networks (3), browser, system, last_seen_at, last_active_at, ai_page_at, ended_at, end_reason |
+| `action_keys` | actor, key (unique together), operation, fingerprint, answer, expires_at (§8.2) |
 | `tenants` | id, kind (`person`, `company`), name, storage_used, storage_limit |
-| `memberships` † | tenant_id, account_id, role, ended_at; unique while not ended |
-| `seats` † | id, tenant_id, account_id, given_at, last_given_to, last_given_at, ends_at |
-| `invites` † | hash, tenant_id, seat_id, mail, role, expires_at, accepted_at |
-| `subscriptions` † | tenant_id, status, price_id, seats, period_start, period_end, failed_at, provider, provider_id |
-| `payment_events` | provider, event_id (unique together), received_at, handled_at |
-| `oauth_clients` | id, kind (`document`, `registered`), name, redirect_uris, fetched_at |
-| `oauth_requests` | id, client_id, redirect_uri, challenge, resource, state, expires_at; set by *Allow*: account_id, session_id, code_hash, used_at |
-| `ai_connections` | id, account_id (unique while not revoked), client_id, active_session, paused_at, last_used_at, revoked_at, reason |
-| `ai_tokens` | hash, connection_id, kind, previous_id, used, expires_at |
-| `drawings` † | id, name, created_by, head_seq, head_version, deleted_at |
-| `drawing_leases` † | drawing_id (unique), account_id, session_id, tab, fence, state, closes_at |
-| `drawing_ops` † | drawing_id, seq (unique together), author, client_id, client_seq (unique together), kind, op, digest, engine_build |
-| `drawing_versions` † | id, drawing_id, at_seq, kind (`auto`, `named`, `separate`, `before_ai`), name, blob_id, engine_build, author |
-| `drawing_files` † | drawing_id, path, blob_id |
-| `blobs` † | id, sha256 (unique within the workspace), size, key |
-| `audit_log` † | actor, action, subject, outcome; for accounts without a workspace the personal one |
+| `memberships` † | tenant_id, account_id, role, ended_at; unique while not ended; one `owner` per workspace |
+| `seats` † | id, tenant_id, account_id, order_id, last_given_to, last_given_at, ends_at |
+| `invites` † | hash, tenant_id, seat_id (may be empty), mail, role, **invited_by**, expires_at, accepted_at, void_at |
+| `subscriptions` † | tenant_id, status, price_id, seats, period_start, period_end, failed_at, provider, provider_id, asking_no |
+| `payment_orders` † | id, purpose (`first`, `seats`, `renewal`), seats, net_cents, currency, state (`open`, `paid`, `applied`, `failed`, `cancelled`), provider_payment (unique) |
+| `drawing_rights` | status, relation, seat, action: copy of §4.4 |
+| `oauth_clients` | id, name, redirect_uris, fetched_at |
+| `oauth_requests` | id, client_id, redirect_uri, challenge, resource, state, epoch, expires_at; set by *Allow*: account_id, session_id, code_hash, used_at |
+| `ai_connections` | id, account_id (unique while not revoked), client_id, active_session, last_used_at, revoked_at, reason |
+| `ai_tokens` | hash, connection_id, kind, parent_id, first_used_at, dead, expires_at |
+| `drawings` † | id, name, **holder_id**, **holder_from_seq**, created_by, head_seq, deleted_at |
+| `drawing_leases` † | drawing_id (unique), account_id, session_id, tab, pen_hash, state, closes_at |
+| `drawing_ops` † | drawing_id, seq (unique together), author, journal, position (unique together), op, digest, engine_build, made_at |
+| `drawing_history` † | drawing_id, from_seq, to_seq, engine_build, blob_id (§3.6) |
+| `drawing_versions` † | id, drawing_id, at_seq, kind (`auto`, `separate`, `before_ai`), blob_id, engine_build, author |
+| `version_files` † | version_id, path, blob_id |
+| `uploads` † | id, drawing_id, session_id, at_seq, ticket_hash, finish_by, state |
+| `blobs` † | id, drawing_id, sha256 of the unpacked bytes (unique within the drawing), size, key, base_id (empty: whole) |
+| `engine_builds` | id, released_at, withdrawn_at |
+| `audit_log` † | kind (`people`, `drawings`, `account`), actor, person, drawing_id, action, outcome, count |
 
 **Routes** under `/api/v1` (`w` = `/w/{workspace}`):
 
 | Group | Routes |
 |---|---|
-| Account | `POST /auth/signup`, `/auth/confirm`, `/auth/login`, `/auth/login/confirm`, `/auth/login/cancel`, `/auth/login/continue`, `/auth/logout`, `/auth/recover`, `/auth/reset`; `GET /account`, `/account/places`; `POST /account/password`, `/account/mail`, `/account/mail/confirm`, `/account/mail/undo` |
+| Account | `POST /auth/signup`, `/auth/confirm`, `/auth/login`, `/auth/login/confirm`, `/auth/login/cancel`, `/auth/logout`, `/auth/recover`, `/auth/reset`, `/auth/not-me`; `GET /account`, `/account/places`; `POST /account/password` |
 | Place | `POST /place/proof`, `GET /place`, socket `/ws/place` |
-| Drawings | `GET, POST w/drawings`; `GET, PATCH, DELETE w/drawings/{id}`; `POST …/restore`; `POST, DELETE …/lease`; `GET, POST …/ops`; `GET, POST …/versions`; `GET …/versions/{v}/content`; `GET, PUT …/files`; `GET, PUT …/thumbnail` |
-| Conversion | `POST w/conversions`, `GET w/conversions/{id}`, `GET …/content` |
-| Company | `POST /companies`; `GET, PATCH w/company`; `w/members`, `w/invites`, `w/seats`; `POST /invites/accept` |
-| Membership | `GET w/subscription`, `POST w/subscription/checkout`, `/seats`, `/cancel`; `POST /payments/{provider}/events` |
-| AI | `GET /ai`, `POST /ai/start` ("Your AI" was opened), `POST /ai/activate`, `DELETE /ai`, `POST /ai/requests` (checks what the AI asked for), `/ai/requests/{id}/allow`, `/deny`; `/oauth/authorize` (page), `/oauth/token`, `/oauth/revoke`, `/oauth/register`; `/mcp`; the two `/.well-known/` documents |
+| Drawings | `GET, POST w/drawings`; `GET, PATCH, DELETE w/drawings/{id}`; `POST …/restore`; `GET, POST …/ops`; `GET …/history?at=`; `GET …/versions`; `GET …/versions/{v}/content`, `/files/{path}`; `POST …/uploads`; `PUT …/uploads/{u}/{part}`; `POST …/uploads/{u}/finish` |
+| Company | `POST /companies`; `GET, PATCH w/company`; `w/people`, `w/people/{p}/leave`, `/role`; `w/invites`, `w/seats`; `GET w/waiting`, `POST w/hand-over`; `GET w/log`; `POST /invites/accept` |
+| Membership | `GET w/subscription`; `POST w/orders`, `GET w/orders/{id}`; `POST w/subscription/cancel`; `POST /payments/{provider}/events` |
+| AI | `GET /ai`, `POST /ai/start` ("Your AI" was opened), `POST /ai/activate`, `DELETE /ai`, `POST /ai/requests` (checks what the AI asked for), `/ai/requests/{id}/allow`, `/deny`; `/oauth/authorize` (page), `/oauth/token`, `/oauth/revoke`; `/mcp`; the two `/.well-known/` documents |
+| Program | `GET /assets/{frame, app, use}/…` (§4.2) |
 
-**Messages on `/ws/place`** (JSON with a field `t`; types in `crates/protocol`, generated for TypeScript):
+A small picture of a drawing for the list is a file of its version, not a route of its own.
+
+**Messages on `/ws/place`** (JSON with a field `t`; types in `crates/web-protocol`, generated for TypeScript):
 
 | Tab to server | Server to tab |
 |---|---|
-| `hello {pass, tab, build}`, `pass {pass}` | `welcome {session, build}` |
-| `flushed {drawing, fence, head}` | `place.asked {browser, system}`, `place.ended {reason, browser, system, at, flush_until}` |
-| `ai.here {drawing}` | `lease.changed {drawing, state, holder}` |
-| `ai.taken {call}`, `ai.progress {call, …}`, `ai.result {call, …}`, one binary message per picture | `ai.asked`, `ai.state`, `ai.call {call, tool, args, drawing, deadline}`, `ai.cancel {call}` |
-| | `membership.changed`, `app.updated {build}` |
+| `hello {proof, tab, build}` | `welcome {session, build, idle_hours}` |
+| `pen.take {drawing}`, `pen.back {drawing, head}` | `pen.given {drawing, pen, head}`, `pen.busy {drawing, who}`, `pen.asked {drawing}`, `drawing.changed {drawing, head}`, `drawing.gone {drawing}` |
+| | `place.asked {browser, system}`, `place.ended {reason, browser, system, at, append_until, upload_until}` |
+| `ai.here {drawing}` | `ai.asked`, `ai.state` |
+| `ai.taken {call}`, `ai.progress {call, …}`, `ai.result {call, …}`, one binary message per picture | `ai.call {call, tool, args, drawing, deadline}`, `ai.cancel {call}` |
+| | `rights.changed`, `app.updated {build}`, `notice {…}` |
 
 A tab that says nothing valid within 5 s is disconnected. The socket carries no drawing data; that goes over HTTP, where size, retry and progress are simple.
 
-**What never runs on the server:** renders, 3D, video, plotting, the engine for a client's command, a replay, an AI. The one exception is reading and writing DWG, because its converter cannot run in the browser: one child process per file with limits of memory and time and without network, one at a time per workspace and one overall on a small server (ADR-0005).
+#### 8.2 Nothing happens twice (R-88)
 
-**A small server must survive** (2 cores and 4 GB; to be proven in P15.13, not claimed here):
+**One mechanism.** The browser makes a key (random, 128 bits) for each **action of the person**: when a question or a form appears, not when the button is pressed. A second click, a repeated request after a lost answer and a reloaded page send the same key (`Idempotency-Key`). On the server there is one way to do such an action:
 
-- Fixed ceilings, all configurable: 1000 sockets, 20 database connections, 2 password hashes, 1 conversion, bodies by route, everything streamed, no list without a limit.
-- Overload answers 503 with `Retry-After`. The uploader then collects records for up to 5 s instead of 1. The drawing goes on, because it runs in the browser.
-- A restart loses nothing: sessions, leases and connections are in the database, tabs connect again with a random delay, and calls of an AI in progress end as `may-have-run`.
-- One process in the first version. Presence and running calls are in memory; for a second process they would need a shared channel. The guarantees of §2 and §3 are in the database and hold anyway.
+```sql
+insert into action_keys (actor, key, operation, fingerprint) values (...) on conflict do nothing;
+-- one row:  the first time. Do it, store the answer in the row, commit. Key, effect and answer in ONE transaction.
+-- no row:   it was done before. Same fingerprint: the stored answer again. Another one: 422.
+```
+
+- `fingerprint` is the SHA-256 of operation, path and content. The same key with another content is a mistake of the program and changes nothing.
+- **Two equal requests at the same moment:** the second insert waits until the first transaction ends; PostgreSQL does that for a unique value by itself. Then it finds the stored answer, or it goes ahead if the first one failed. There is no state "in progress" that could remain after a crash. A wait of more than 10 s is answered with 409 and "try again", with the same key.
+- Whether the person may do this is checked **before** the stored answer is given, so a former member gets nothing by repeating.
+- Keys live **7 days**, far longer than any repeat of a browser. Answers are small and contain no secret.
+- `TenantTx::once(key, …)` is the only way to a writing transaction for these operations, so forgetting it does not compile. A test compares the OpenAPI document with `permissions.json`: a changing operation without `once` needs a written reason.
+
+| Operation | Key | What a repeat would do without it |
+|---|---|---|
+| Buy, change seats, cancel | of the person's action; the **order** is the key towards the provider | Charge twice |
+| Renewal | number of the provider's payment, unique in `payment_orders` | Move the period twice |
+| Message of the provider | its event number, actor `provider` | Handle it twice |
+| Create or copy a drawing, sign up, company | of the action | Two of them |
+| Upload | of the action for `begin`; the ticket for `finish`; a part sent twice is the same part | Two versions |
+| Bin, restore | of the action | A late second "delete" would delete what was just restored |
+| Somebody leaves, passing on, invitation, seat, role | of the action | Two seats, two mails |
+| Mails | written in the same transaction, sent with their own number | Two mails only if the mail server took one and did not say so |
+| AI call that draws | number of the call. The tab writes it **with the record** in its journal and never runs a number again | Draw twice |
+| Records (`append`) | journal and position, unique in `drawing_ops`: the same idea without a second row for every batch | Draw twice |
+
+An AI that repeats a call itself sends a new number. After a normal answer that is a new wish and runs. Only after an answer that got lost (`may-have-run`) the tab compares: the same tool with the same content in the next 10 minutes gets the result of the first time, with "this had already been done".
+
+**Paying, walked through.** An order goes `open → paid → applied`. `apply_order` locks its row, does nothing if it is `applied`, and otherwise gives seats and period and sets `applied`, in one transaction. Whoever learns of a payment calls it: the page after returning, the message, and the comparison.
+
+| Case | What happens |
+|---|---|
+| **Double click on Pay**, or two pages open | Same key: one order. Two pages have two keys, but only one order per workspace can be open, so both show the same. The provider gets the order number as its key: one charge |
+| **Paid, but our server was down when the message came** | The order was stored **before** we asked the provider. Every 5 minutes a job asks for each `open` order that is older than 2 minutes, also right after a start. The provider's own repeats help, but nothing depends on them |
+| **The message comes twice** | The second finds its number in `action_keys`: 200, and nothing happens |
+| **It comes late, or before the answer to our request for payment** | It names our order, which exists. The job asks the provider for the state of today, so an old message cannot turn anything back |
+| **Charged but not activated** | The two rows above. What slips through both is found by the daily comparison, which applies the order and tells us |
+| **Activated but not charged** | Cannot come from our side, because only `apply_order` activates and asks first. If the provider takes a payment back, the comparison finds a period without a payment: `payment_failed` with its 7 days, not a door slammed shut, and an alarm |
+| **Charged twice all the same** | The comparison finds two payments for one order. The second is given back, and we are told |
+
+**The daily comparison** takes the provider's payments of the last 35 days and every active period and expects a one-to-one match of order, net amount and currency. Each difference is either repaired by `apply_order` or lies in a list for us, never both silently.
+
+#### 8.3 Redis or not
+
+**Not now. PostgreSQL is enough for one server**, and one thing less to run, secure, back up and pay for.
+
+| What it is usually taken for | Here |
+|---|---|
+| Sessions, keys against doubles, counters for logins | PostgreSQL. They must be in the same transaction as their effect; a second store would open exactly the gap that R-88 closes |
+| Jobs | PostgreSQL (`for update skip locked`) |
+| Who is present, calls of an AI under way | Memory of the one process. They may be lost at a restart: tabs connect again |
+| Cache | None needed. Heavy things are files the browser keeps |
+| Memory | 0.1 to 0.5 GB more on a machine shared with 49 containers |
+
+**What would make it necessary**, measured in P15.13 and later in operation. *First step:* BidCad uses more than 60 % of its share (§8.6) at the busy hour for a week. Then it gets a server of its own, still without Redis. *Second step:* that one is not enough, or updates must not interrupt anybody: a second process. Its way of talking is not Redis either but `LISTEN/NOTIFY` for signals (it holds up to 8,000 bytes, enough for "drawing X has grown"), and passing a call directly to the process that has the tab. *Third step:* that is measured as the limit. Only then does a store in memory come in. Then Valkey rather than Redis: since version 8 Redis is offered under licences that our policy (ADR-0003) does not take without a lawyer.
+
+**What the code must do now** so that this stays easy: two small traits, `Presence` (who is connected, and at which process) and `Bus` (send this to that session), with one implementation in memory; a number for each process in both; nothing in memory that may not be lost; no lock that lives only in the process. A test starts two processes against one database and checks that the guarantees of §2, §3 and §8.2 hold, even though the second cannot relay yet.
+
+#### 8.4 A service in front, such as Cloudflare, or not
+
+**Not in the way of the drawings; prepared as a switch for an attack.** The visitor reaches the reverse proxy that already serves this machine (R-91), and BidCad stands behind it. That proxy holds the certificate, passes sockets on, does not collect the answers of `/mcp` before sending them, lets bodies of 32 MB through, and closes nothing that was silent for less than 60 s. P15.19 checks these five things on the real one.
+
+| Question | Finding (documentation read on 2026-12-24) |
+|---|---|
+| What it can read | **Everything.** Encryption ends there and starts anew: passwords, cookies, drawings, what the AI reads. For confidential plans that is one more company that must be trusted and named to the customer (R-64). This decides it |
+| TLS | We have it without them |
+| Protection against floods | Real and unlimited, also on the free plan. The one strong reason in favour, more so because a flood against BidCad would hit the other products on the machine too. P15.19 finds out what the hosting company holds off |
+| Delivery of the engine | 3.3 MB compressed, once per release and browser, then kept by the browser. For 300 people and a release a week about 1 GB a week. Not worth a service. `.wasm` is not kept there without an extra rule either, and `app` and `use` must not be, because the server decides who gets them (§4.2) |
+| Uploads | At most 100 MB per request on the free plan. Ours go in parts of at most 32 MB, so it would fit |
+| Long answers for the AI | Cut off after 125 s without a byte. Our signs of life every 15 s fit |
+| Sockets | Allowed on every plan, but may be cut when they restart servers. Our tabs connect again |
+| Address of the visitor | Arrives in a header, and only a connection that is proven to come from them may be believed. Needed for §1 and §2.1 |
+| Terms | On the lower plans they may limit customers who serve a disproportionate share of large files |
+| Programs that are not browsers | Its protection against robots may stop AI programs that call `/mcp`; an exception would be needed |
+| Cost | Free plan possible. The cost is the first row |
+
+**When it comes in:** a flood that the hosting company does not hold off. Then the name is switched over, the notice in the privacy text (P15.20) applies, and it is switched back afterwards. **What must be true now:** the program believes a header with the visitor's address only from the one proxy named in `BIDCAD_TRUSTED_PROXY`; uploads go in parts; nothing is silent for more than 15 s; sockets connect again; and the switch is rehearsed once before the opening.
+
+#### 8.5 The server does nothing in 2D or 3D (R-90)
+
+**Never on the server:** drawing, renders, 3D, video, plotting, exports, small pictures for the list (the browser makes them with the snapshot), reading DWG, DXF or PDF, replaying records, an engine for the commands of an AI, an AI.
+
+**It cannot, because it does not have the means.** `apps/server` and `crates/server-core` may depend on `crates/web-protocol` and on no other crate of ours, not even through a third one. `cargo xtask layers` fails otherwise (test `server_has_no_engine`), and the program that is delivered is searched for names of the engine. Therefore the messages of the socket do not live in `crates/protocol` and the tools are read from the file and not from `crates/mcp`: both carry the engine with them.
+
+**DWG is read and written in the browser** (R-74), as a module of its own in a worker of its own, like §3.7: a hostile file ends that worker and nothing else. P15.14a is trying this now. **There is no conversion on the server, not even as a reserve.** If P15.14a shows that it is impossible in the browser, that would be the **single exception to R-90 and needs the owner's word**. What it would then have to be is written here so that nobody improvises: one child process per file under a system user of its own without access to any file, network, secret or database; the file goes in and the result comes out through pipes; 60 s and 1 GB; one at a time, workspaces taking turns, one waiting for each.
+
+#### 8.6 BidCad's share of the machine
+
+The machine is shared, so BidCad gets a fixed share that the system enforces, and the others are safe from it. Numbers for the start; P15.13 checks them with 100 people at once, P15.23 watches them.
+
+| | Share | When it is reached |
+|---|---|---|
+| **Memory of the program** | 1 GB working, 1.5 GB hard | At 1 GB: bodies of AI calls and uploads are not read until there is room, so the senders wait, and new tabs get 503 with a time to try again. At 1.5 GB the system ends and restarts it; tabs connect again, nothing saved is lost |
+| **Memory of PostgreSQL** | 2 GB, an instance of its own | It is set up to stay below |
+| **Processor** | 2 cores together, 1.25 for the program, 0.75 for PostgreSQL | Everything takes longer, in the order below |
+| **Sockets** | 1,000 | New ones get 503 and try again; those that are open stay |
+| **Connections to the database** | 26: 15 content, 5 accounts, 3 AI, 3 jobs | Wait up to 5 s, then 503 |
+| **Password hashes** | 2 at once, 128 MB | Two lines of 16 (§1), then 503 |
+| **Uploads at once** | 32, streamed in pieces of 1 MB | The next one waits; the work is safe in the browser |
+| **Compaction** | 1 at a time, at night, 300 MB inside the share | Goes on the next night |
+| **Disk** | 70 GB: 10 for PostgreSQL, 60 for files. The other 57 GB stay free for the others | §3.6: 60 % move, 80 % no new files, 95 % read only |
+
+**Who waits first when it gets tight:** jobs, then AI calls, then downloads of old versions, then uploads of snapshots, then new logins. **Last of all: records of what somebody just drew, and payments.** An overloaded server therefore shows itself as "Saving" that takes longer, never as lost work: the uploader collects records for up to 5 s instead of 1, and drawing goes on because it runs in the browser.
+
+- A restart loses nothing: sessions, pens and connections are in the database, tabs connect again with a random delay, and calls of an AI in progress end as `may-have-run`.
+- One process in the first version (§8.3). The guarantees are in the database and hold with more.
+- **One machine is one risk.** When it stops, open tabs draw on for up to 12 hours, but nobody can log in. Backups outside it are a condition for the first customer (P15.19).
 
 ### 9. Threats
 
 #### 9.1 The three cases that matter most
 
-**First: somebody leaves the company.** An administrator chooses *Take back* and reads: "**Take back the place of {name}?** They are logged out now. Their drawings stay in the company."
+**First: somebody leaves the company** (the step of §6).
 
 | Step | What happens | Where |
 |---|---|---|
-| 1 | One transaction ends the membership and the seat, ends the live session, stops the AI, and closes the leases with 5 seconds to append. It happens completely or not at all | §6, §2.2 |
-| 2 | Work confirmed in the last second is still sent and lands in the **company's** drawing. After 5 seconds the database refuses everything | §3.3 |
+| 1 | One transaction ends membership and seat, takes the drawings from them, voids their open invitations, ends the live session, stops the AI, and closes the pen with 5 seconds to append. It happens completely or not at all | §6, §2.3 |
+| 2 | Work confirmed in the last second is still sent and lands in the **company's** drawing; one upload that had begun ends as a separate version. After that the database refuses everything | §3.3 |
 | 3 | The open tab gets `place.ended`: the drawing leaves the screen, the local copies of this workspace and their key are deleted | §2.3, §3.5 |
 | 4 | Their AI gets "BidCad is not open" at the next call. If they log in again, only their personal workspace is there; every id of the company gives the same 404 as an invented one | §4.2, §5.3 |
 | 5 | The computer was off or without network at that moment: it learns it at the first contact. Work made there is refused, and the server no longer hands out the key of that workspace | §3.4, §6 |
-| 6 | The seat is free. It goes to a different person if the last change was 30 days ago or more; otherwise the company waits or buys one more | §6 |
+| 6 | The seat is free, for a different person if the last change was 30 days ago or more. The drawings are with whom the owner named, or wait with the owner | §6 |
+| 7 | An administrator gives the seat back, takes over the mailbox and becomes that person: they find an empty list | §6 |
 
-*What stays:* what they downloaded before; what a computer that stays without network still shows; and a colleague's password, if they know one (next case). *Tests:* `take_back_ends_everything` (drawing, socket, AI and download, each tried right after the commit), `take_back_during_upload`, `late_work_of_former_member_is_refused`, `former_member_sees_404`.
+*What stays:* what they downloaded before; what a computer without network still shows, 12 hours at most with our client; and that whoever controls the mailbox of a person who is **still active** can become that person by *Forgot password*. The person gets the notice, and the owner sees it in the log.
 
 **Second: a borrowed password.** One person pays, and gives the password to a second one.
 
 | Step | What happens | Where |
 |---|---|---|
 | 1 | The second logs in from another computer. BidCad does not let them in; it says the account is open in Firefox on Windows since 9:12 | §2.2 |
-| 2 | The first one sees at that moment that somebody is logging in, and gets a mail because the browser is unknown | §1, §2.2 |
+| 2 | The first one sees at that moment that somebody is logging in, and gets a mail because the browser is new | §1, §2.2 |
 | 3 | The second confirms. In the same transaction the first is out, everything saved, and their AI stops | §2.2 |
 | 4 | The first logs in again, and the second is out. They throw each other out all day; both never work at once | §2 |
-| 5 | Copying the cookie instead of logging in does not work; copying the whole browser profile and using it at the same time ends both within 5 minutes | §2.1 |
-| 6 | It was not lent but **stolen**: *It was not me* stops the attempt and asks unknown browsers for the mail. If the thief is already in, recovery by mail puts them out. If they changed the mail, the link in the old mailbox undoes it for 7 days | §1 |
+| 5 | Copying the cookie does not work; copying the whole browser profile and using it at the same time ends both within minutes; ten computers with cookie and pass cannot write | §2.1, §3.3 |
+| 6 | It was not lent but **stolen**: *It was not me* at the usual browser puts the younger one out and keeps every younger one out for 24 hours. Until then the thief could open 30 drawings, then one a minute, and change nothing about the account | §1 |
 
-*What stays:* using it **in turns** (one in the morning, one in the evening). It is counted and shown on the account page, not prevented. A thief who confirms while the owner is away sees the drawings until the owner reacts; only the second factor closes that. *Tests:* `ten_logins_one_live`, `two_copies_end_the_session`, `not_me_blocks_unknown_browsers`, `undo_mail_change_puts_thief_out`, `places_are_listed`.
+*What stays:* using it **in turns** (one in the morning, one in the evening), and each drawing without network while another is logged in. It is counted and shown, not prevented. And a thief with the password sees drawings until the owner reacts: accepted with R-67 and R-83.
 
 **Third: one AI connection used by ten people.** Three ways to try it:
 
 | Way | What happens | Where |
 |---|---|---|
 | All ten add the address to their own AI | Each has to log in, which takes the place from the one before, and each new AI replaces the old one. One is connected at any time | §2.2, §5.3 |
-| The token is copied to ten computers | Each copy has to renew it. As soon as one renewed and another shows the old value, the permission is revoked for all. In the 10 minutes until then the calls go one after another into the same drawing | §5.3 |
-| One program holds the token and serves ten people | It looks like one AI, and **we cannot tell**. What they get: one call at a time, only in the one drawing that one logged-in person has in front, all visible to that person, 120 calls a minute at most. Another drawing needs that person to open it and choose it. After 60 minutes without that person touching BidCad it pauses | §5.3, §5.5 |
+| The token is copied to ten computers | Each copy has to renew it. As soon as one shows an old value or a dead sibling, the permission is revoked for all. In the 10 minutes until then the calls go one after another into the same drawing | §5.3 |
+| One program holds the token and serves ten people | It looks like one AI, and **we cannot tell**. What they get: one call after the other, only in the one drawing that one logged-in person has in front, all visible to that person. Another drawing needs that person to open it and choose it | §5.3, §5.5 |
 
-*What stays:* the third way, at one desk and one drawing at a time. The ten others see pictures and texts, never the drawing itself. *Tests:* `second_ai_replaces_first`, `refresh_reuse_revokes_all`, `one_connection_one_call` (ten callers in parallel: one runs, four wait, five are told to wait), `idle_person_pauses_ai`, `ai_cannot_change_drawing`.
+*What stays:* the third way, at one desk and one drawing at a time. The ten do get the content of that drawing: `query_entities` gives its geometry in pages. It is what a download would give them too. No limit per hour is set against it (R-87).
 
 #### 9.2 All threats
 
 | Attacker | Way in | Defence | Proof (test) |
 |---|---|---|---|
 | Ten people, one membership | Same password on ten computers | One live session, confirm, AI tied to it (§2, §5.3) | `ten_logins_one_live`: ten confirms in parallel leave one session, nine get 409 |
-| Same, with one AI connection | Token given to others | One connection and one call at a time, visible to the person, rotation finds copies, all of it lands in the one open drawing (§9.1) | `refresh_reuse_revokes_all`, `calls_need_live_session` |
+| Same, with one session | Cookie and pass handed round | Socket and pen need the key, one network (§2.1, §3.3) | `pass_alone_gets_no_pen`, `other_network_needs_proof` |
+| Same, with one AI connection | Token given to others | One connection, one call after the other, visible to the person, rotation finds copies (§9.1) | `patient_refresh_copy_is_found`, `calls_need_live_session` |
 | Thief of a cookie | Extension, log, backup | Key and pass (§2.1) | `cookie_alone_is_refused` for every route |
-| Copied browser profile | Backup of the disk | `chain` | `two_copies_end_the_session`; use in turns stays open |
-| Thief of a refresh token | File of the AI client | Rotation, activation by a click, audience, one drawing | `refresh_reuse_revokes_all`, `token_without_activation_does_nothing` |
-| Drawing that instructs the AI | Text, block names, attributes | Reach of §5.7, undo, version before | `hostile_drawing`: a scripted AI that obeys every text in it reaches nothing else |
-| Web page on the person's computer | DNS rebinding, wrong `Origin`, forged request | `Host` and `Origin` checked, `SameSite=Strict`, pass header, no cookie on `/mcp` | `foreign_origin_is_403`, `foreign_host_is_refused` on API, socket and `/mcp` |
+| Copied browser profile | Backup of the disk | Number of its own for each proof | `patient_copy_is_found`; use in turns stays open |
+| Thief of a refresh token | File of the AI client | Rotation with siblings, activation by a click, audience, one drawing | `patient_refresh_copy_is_found`, `token_without_activation_does_nothing` |
+| Drawing that instructs the AI | Text, block names, attributes | Reach of §5.7, the version before | `hostile_drawing`: a scripted AI that obeys every text in it reaches nothing else |
+| Drawing that instructs the engine | Crafted records | An engine of its own, class `replay` only, time (§3.7) | `crafted_record_reaches_nothing`, `endless_record_opens_last_good` |
+| Web page on the person's computer | DNS rebinding, wrong `Origin`, forged request, stolen double click | `Host` and `Origin` checked, `SameSite=Strict`, pass header, no cookie on `/mcp`, one second before *Allow* | `foreign_origin_is_403`, `foreign_host_is_refused` on API, socket and `/mcp`, `early_click_does_nothing` |
 | Curious customer | Guessing or collecting ids | Two walls, same 404 (§4) | The isolation table of §4.3 |
-| Former employee | Open tab, AI, late offline work | Take back in one transaction, key of the workspace gone (§6) | `take_back_ends_everything`, `late_work_of_former_member_is_refused` |
-| Someone who knows the password | Logs in and confirms | Notice at the open place and by mail, *It was not me*, recovery by mail, current password for every change. **Remains:** they are in until the owner reacts, because there is no second factor yet | `not_me_blocks_unknown_browsers`, `recovery_ends_all` |
-| Guesser | Many tries, many addresses | Budgets, stop checking, no lock (§1) | `attacked_owner_still_logs_in` |
-| Fake AI client | Name and address of a known one | Screen shows domain and target, exact redirect, PKCE, code used once within 60 s | `redirect_mismatch`, `code_twice_revokes` |
-| Fake metadata document | Address inside the network of the server | Public addresses only, connected to the checked one, no redirects | `metadata_fetch_blocks_private_addresses` |
-| Customer who wants to pay less | Changed amount or period in the request | The server makes the amount from `prices.json` and compares it with the charge | `changed_amount_is_refused` |
-| Fake payment message | Public route | Signature over raw bytes, unique id, state asked from the provider | `unsigned_repeated_reordered_events` |
-| Hostile DWG | Upload | Child process with limits, no network, no secrets in its environment | Corpus of broken files, server stays up |
-| Hostile drawing file in general | Shared inside a company | Never parsed on the server; the engine's rules for hostile input in the browser (ADR-0005) | Existing fuzz corpus |
+| Curious colleague or administrator | An id, a changed request, a detour by seats or invitations | The wall in the database, no holder after leaving (§4.1, §6) | `wall_inside_company`, `returned_seat_brings_no_drawings` |
+| Former employee | Open tab, AI, late offline work, slow upload | One transaction, key of the workspace gone (§6) | `leaving_ends_everything`, `slow_snapshot_after_leaving` |
+| Someone who knows the password | Logs in and confirms | Notice at the usual place and by mail, *It was not me*, a new browser is slow with much and cannot take over (§1). **Remains:** they are in until the owner reacts | `not_me_puts_younger_browser_out`, `new_browser_cannot_take_over` |
+| Guesser | Many tries, many addresses | Budgets, stop checking, no lock, a line of their own for known browsers (§1) | `known_browser_logs_in_under_attack` |
+| Fake AI client | Name and address of a known one | Both hosts shown, exact redirect, `client_id` equal to its address, PKCE, code used once within 60 s | `redirect_host_is_shown`, `redirect_mismatch`, `code_twice_revokes` |
+| Fake metadata document | Address inside the network of the server, where 49 other containers live | Public addresses only, connected to the checked one, no redirects | `metadata_fetch_blocks_private_addresses` |
+| Customer who wants to pay less | Changed amount or period in the request, paying the small one of two orders | The server makes the order, each payment pays only its own (§7) | `changed_amount_is_refused`, `second_checkout_pays_only_itself` |
+| Customer who stopped paying | A changed client | Server and database give no more than `look` and `download` (§4.4). **Remains:** what they do with their copy on their computer | `lapsed_client_cannot_save_or_use`, `engine_refuses_without_right` |
+| Fake payment message | Public route | Signature over raw bytes, unique number, state asked from the provider | `unsigned_repeated_reordered_events` |
+| Hostile drawing or DWG file | Shared inside a company | Never read on the server; in the browser a worker of its own and the engine's rules for hostile input (ADR-0005) | Existing fuzz corpus, corpus of broken DWG files |
 | Script in our page | A dependency, a name shown as HTML | Strict content security policy without inline scripts (only `wasm-unsafe-eval` for the engine), `frame-ancestors 'none'`, no third-party scripts | Header test, browser test that injects markup in every name |
+| Another product on the same machine | A container that was taken over reaches our database or files | Own user, own instance of PostgreSQL that listens only for BidCad, files readable by BidCad alone, secrets outside the repository | Checked in P15.19, part of §9.4 |
 | Reader of logs and backups | Tokens, mails | Only hashes stored, tokens behind `#`, no content in logs, encrypted backups | `logs_hold_no_secret` over the whole test run |
 
 #### 9.3 Order of the walls
 
-A single mistake must not be enough. For drawings: `Access` in the server, then row security, then ids that cannot be guessed. For the AI: permission, activation, allow-list in the server, the same list again in the tab, undo. The tests of §4.3 switch one wall off and check that the next one holds.
+A single mistake must not be enough. For drawings: `Access` in the server, then row security, then ids that cannot be guessed. For writing: the pen, then the functions of the database. For the AI: permission, activation, allow-list in the server, the same list again in the tab, the version before. The tests of §4.3 switch one wall off and check that the next one holds.
 
-#### 9.4 What somebody from outside should review before the opening
+#### 9.4 What must be true before the first confidential plan is stored
 
-Our tests check what we thought of. These parts are where a mistake shows one customer's plans to another, or where our own judgement is not enough:
+1. Every finding of §9.5 is closed, and its test was seen to **fail** when its defence is taken out.
+2. The wall inside a company holds in SQL alone, without the server.
+3. Encrypted backups lie outside the machine, their keys elsewhere, and a restore was really tried (P15.19).
+4. It is written down who at BidCad may open a customer's drawing, when, and that each time is in a log the customer can see (P15.20).
+5. There are alarms, a plan for a leak, one command that ends all sessions at once, and terms, export and deletion of an account (P15.19, P15.20).
+6. Somebody from outside reviewed the following, and tried the fixes again **themselves** (P15.16):
 
 | Part | What to look for | Why from outside |
 |---|---|---|
+| The functions and policies of the database (§4.1), as two customers, all roles and a former member | Every route and socket message with foreign ids, roles and policies | The most expensive failure of all |
 | Sign-in for AI programs (§5.2, §5.3) | Redirects, codes, renewal, fetching of foreign metadata, replacing a connection | Self-made sign-in is where experienced teams still make mistakes |
-| Place, proof and take-over (§2) | Reuse rule of `chain`, races, what an ended session can still do | It is our own design, not a standard |
-| Both walls (§4), as two customers and a former member | Every route and socket message with foreign ids, roles and policies in the database | The most expensive failure of all |
-| What the AI can reach (§5.5 to §5.7) | A way around the allow-list, nested commands, hostile drawings against real AI programs | Attacks change faster than our list |
+| Place, proof and take-over (§2) | The rule for `chain` and number, races, what an ended session can still do | It is our own design, not a standard |
+| What the AI and a record can reach (§3.7, §5.5 to §5.7) | A way around the lists, nested commands, hostile drawings against real AI programs | Attacks change faster than our list |
 | The web page | Script smuggled in through names, texts, DXF content; security policy; what lies in the browser | A script in the page passes every other wall |
-| DWG conversion | Leaving the child process | The only foreign file format parsed on the server |
-| Payment messages and take back of seats | Forged or repeated messages, two administrators at once | Money and access |
+| Payments and leaving (§6 to §8.2) | Forged or repeated messages, two administrators at once | Money and access |
+| The machine (§8.6) | What the neighbours can reach | It is shared |
 
-They get a test system with two companies and a private person, this record and the source. What they find is fixed and tried again **by them** before the opening (P15.16). The sign-in, the place and the isolation are reviewed again whenever they change in substance.
+They get a test system with two companies and a private person, this record and the source. The sign-in, the place and the isolation are reviewed again whenever they change in substance.
+
+#### 9.5 The findings of the security review, one by one
+
+*Reviewer* means the cure proposed there; *other* means a different one, with the reason.
+
+| # | Finding | Closed by | Test |
+|---|---|---|---|
+| 1 | A patient copy of a profile or a token is never found; honest sessions end by late repeats | *Reviewer.* A number of its own for each proof, written to disk first; siblings for refresh tokens (§2.1, §5.3) | `patient_copy_is_found`, `late_duplicate_proof_is_harmless`, `power_cut_after_proof`, `patient_refresh_copy_is_found` |
+| 2 | Ten people share one live session | *Other.* The proposed "one drawing per session, by the tab in front" would have been felt and is against R-84. Instead the **socket** needs the key and gives out the pen, which follows the work unseen. The ten have cookie and pass, no key: no pen, and from another network not even reading. Remains: a program in the first browser that signs for all; found by the daily query (§3.3) | `pass_alone_gets_no_pen`, `other_network_needs_proof`, `many_tabs_draw_unnoticed`, `parallel_hands_are_listed` |
+| 3 | Ten people work without network all day | *Reviewer*, 12 hours (R-82). Remains: a changed client, whose work still arrives only as a separate version (§3.4) | `offline_limit_keeps_work`, `work_after_takeover_is_separate` |
+| 4 | No wall inside a company | *Reviewer.* `holder_id`; policies that read seat, role and payment themselves; content only through functions; equal files only inside a drawing; log without names of drawings for administrators (§4.1, §4.2) | `wall_inside_company` (every person of §4.3 against every table, raw SQL), `equal_files_say_nothing`, `role_change_closes_pen` |
+| 5 | An administrator reaches drawings by a detour | *Reviewer.* Drawings never follow a seat, invitations die with their author, only the owner touches the owner's seat (§6) | `returned_seat_brings_no_drawings`, `invites_die_with_inviter`, `admin_cannot_unseat_owner` |
+| 6 | The hand-over gives away too much, or to the wrong one | *Other.* No copy "without history": one number per drawing hides the past from the receiver, for any number of drawings at once. Only the owner, with password or a signed click, seat locked, reversible, with a notice (§6) | `receiver_sees_no_past`, `handover_needs_owner_and_proof`, `handover_races_leaving` |
+| 7 | Saved records are orders from somebody else | *Reviewer*, and simpler: the allow-list is the class `replay` that §3.1 needs anyway, and the result leaves as a drawing (§3.7, §3.6) | `crafted_record_reaches_nothing`, `endless_record_opens_last_good`, `withdrawn_build_is_not_loaded` |
+| 8 | A slow upload outlives the session | *Other.* Not a check repeated in every route but no other way to write: three functions of the database, judged at the end. No seconds after recovery and misuse. `FOR SHARE` runs inside the functions, so the server's role needs no right on the pen at all (§3.3, §2.3) | `slow_snapshot_after_leaving` for every writing route, `pen_after_end_is_refused`, `recovery_gives_no_seconds`, `app_role_cannot_write_content` |
+| 9 | Handing over a session can lose work | *Other.* A record that needs a snapshot enters only with it, so the log is always whole; an upload begun within the 5 seconds may end as a separate version. No announcement of its own (§3.2, §3.3) | `takeover_during_snapshot_record`, on a slow line |
+| 10 | Recovery leaves doors open | *Reviewer.* `epoch` in everything that is pending. Added: an old undo link kills the younger ones (§1) | `recovery_voids_everything_pending`, `oldest_undo_link_wins` |
+| 11 | A stolen password opens everything | *Other*, because of R-83: no mail at login. Stolen passwords refused, notice, *It was not me* against younger browsers, a new browser is slow with much and cannot take over the account (§1). **Accepted:** a thief with the password reads up to 30 drawings at once and one a minute after that, until the owner reacts | `stolen_password_list`, `not_me_puts_younger_browser_out`, `young_browser_cannot_say_not_me`, `new_browser_cannot_take_over`, `new_browser_bulk_is_slow` |
+| 12 | Five stolen minutes become a month | *Reviewer.* A signature over the very request for single clicks, the password for the rest (§2.1, §4.4) | `pass_alone_cannot_allow_or_buy` |
+| 13 | The question for the AI misses the redirect host; stolen double click; small windows | *Reviewer* (§5.1, §5.2). The question page alone gets an open opener policy, the login keeps the strict one | `redirect_host_is_shown`, `early_click_does_nothing`, `client_id_is_its_address`, `popup_sign_in_comes_back`, `login_cuts_opener` |
+| 14 | "You can undo every step" is not true | *Reviewer.* `undo` family refused, one `before_ai` for each drawing and activation; the text promises the version (§5.6, §5.7) | `ai_cannot_touch_undo`, `each_drawing_has_before_ai`, `before_ai_survives_full_undo` |
+| 15 | Payments: four gaps | *Reviewer.* Orders, a number before asking, net amounts, `disputed` (§7, §8.2) | `second_checkout_pays_only_itself`, `slow_state_does_not_win`, `tax_is_not_a_difference`, `dispute_ends_membership` |
+| 16 | One stranger or customer can stop everybody | *Reviewer* for login and disk. The conversion is gone from the server (R-90), and BidCad has a fixed share of the machine (§1, §3.6, §8.6) | `known_browser_logs_in_under_attack`, `disk_ceiling`, `server_has_no_engine`, `share_reached_loses_nothing` |
+| 17 | Sealed journal: nonces, moved entries | *Reviewer.* A key per journal, random nonces, place authenticated, no import (§3.5) | `moved_entry_is_refused`, `other_account_reads_nothing` |
+| 18 | One relay for many people | **Accepted.** "Never the drawing itself" was wrong and is corrected (§9.1). No limit per hour or day (R-87) | `endless_ai_loop_slows_nobody`, `many_calls_wait_and_all_answer` |
+| 19 | The 30 days are avoided by changing the mail | **Accepted**, shown to the owner. Cannot happen in the first version, which has no change of mail (§6, §11) | `mail_change_of_member_is_shown` |
+
+Not followed, with the source: the review calls the default check of `Origin` in `rmcp` unconfirmed; the statement was taken out and the check is switched on and tested. Everything it says about the code was found as described (Context).
 
 ### 10. Build order
 
-Pieces in one step do not touch the same files. Each is reviewed before the next step starts. So that they do not meet in shared files, A already creates one empty module, route file, migration folder and isolation file per area.
+Pieces in one step do not touch the same files. Each is reviewed before the next step starts. So that they do not meet in shared files, A already creates one empty module, route file, migration folder and isolation file per area. Tests of §9.5 belong to the piece that builds the defence.
 
 | Step | Piece (task) | Owns | Done when |
 |---|---|---|---|
-| 1 | **A. Server base, schema, both walls, isolation table** (P15.2 and the frame of P15.12) | `apps/server` (skeleton), `crates/server-core/{db,tenant,problem}`, `migrations`, gate stage | A route without a row fails the gate; both walls hold one at a time; the server refuses a role that ignores row security |
-| 1 | **B. Records that can stand alone** (first half of P15.5) | `crates/engine/src/{track,undoctl}.rs`, the files in `cmd/` that need it (first `edit.rs`), `crates/protocol`, tests | Every command replays from a fresh snapshot or is marked; digest equal after replay |
-| 1 | **C. Data file of tools and commands** (first half of P15.9) | `crates/mcp/web-tools.json`, `crates/mcp/src/web.rs` | Every command classified; the test fails for a new one |
-| 2 | **D. Accounts and mail** (P15.3) | `server-core/{accounts,mail}`, `apps/server/routes/auth*.rs` | Same answer for known and unknown mail; attacked owner still logs in; change of mail can be undone |
-| 2 | **E. Drawings, leases, log, versions on the server** (second half of P15.5) | `server-core/{drawings,blobs}`, `routes/drawings*.rs` | A late write after the end of the lease is refused by the database; same batch twice counts once |
-| 2 | **F. Journal per account and drawing, sealed; uploader** (second half of P15.5) | `packages/engine-client/src/journal*.ts`, `packages/api-client`, `workbench/src/engine/recovery.ts` | Two accounts in one browser see nothing of each other; full storage is reported; offline work comes back as its own version |
-| 3 | **G. One place** (P15.4) | `server-core/places`, `routes/place.rs`, `apps/server/ws.rs`, `api-client/src/place.ts` | The tests of §9 for sessions; two confirms at once; three browsers |
-| 3 | **H. Pages**, also for company and membership (P15.7) | `workbench/src/account/**`, `apps/web` routing | The texts of §2.2 and §5.1 word for word; whole path by keyboard, English and Spanish, small screens; "Saved" is only shown after the answer of the server |
-| 3 | **I. Companies** (P15.10) | `server-core/companies`, `routes/company*.rs` | Take back ends session, AI and access in one transaction; 30 days; last owner |
+| 1 | **A. Server base, schema, both walls, one source of permissions, nothing twice** (P15.2, the frame of P15.12, first part of P15.22) | `apps/server` (skeleton), `crates/server-core/{db,tenant,permissions,once,problem}`, `migrations`, `crates/web-protocol`, layer rule, gate stage | A route without a row fails the gate; both walls hold one at a time; five lines of §4.4 equal in server and SQL; two equal requests at once act once; the server refuses wrong roles and wrong rights at start; **no crate of the engine in the server** |
+| 1 | **B. Records that can stand alone** (P15.5a) | `crates/engine/src/{track,undoctl}.rs`, the files in `cmd/` that need it (first `edit.rs`), tests | Every command is `replay` or `snapshot`; digest equal after replay; bytes per record measured |
+| 1 | **C. Data file of tools and commands** (P15.9a) | `crates/mcp/web-tools.json`, `crates/mcp/src/web.rs` | Every command classified for the AI and for `look`; the test fails for a new one |
+| 2 | **D. Accounts and mail** (P15.3) | `server-core/{accounts,mail}`, `routes/auth*.rs` | Findings 10, 11, 16 (login); mail by our own SMTP |
+| 2 | **E. Drawings, pen, records, uploads, history on the server** (P15.5b) | `server-core/{drawings,blobs,history}`, their functions, `routes/drawings*.rs` | Findings 2, 8, 9; compaction gives back every change, compared by hash; files only through `object_store` |
+| 2 | **F. Journal per account and drawing, sealed; uploader** (P15.5c) | `packages/engine-client/src/journal*.ts`, `packages/api-client`, `workbench/src/engine/recovery.ts` | Findings 3, 17; full storage is reported; small pictures made in the browser |
+| 3 | **G. One place** (P15.4) | `server-core/places`, `routes/place.rs`, `apps/server/ws.rs`, `api-client/src/place.ts` | Findings 1, 2, 12; two confirms at once; 12 hours; three browsers |
+| 3 | **H. Pages**, also for company, history and membership (P15.7) | `workbench/src/account/**`, `apps/web` routing, the three folders of the program | The texts of §2.2, §5.1 and §6 word for word; no name of a role in the interface; whole path by keyboard, English and Spanish, small screens; "Saved" only after the answer of the server |
+| 3 | **I. Companies** (P15.10) | `server-core/companies`, `routes/company*.rs`, `leave` and `hand_over` | Findings 4, 5, 6; leaving in one transaction; 30 days |
+| 3 | **O. Opening safely** (new: P15.5d) | `packages/engine-client/src/opening*.ts`, `crates/wasm` (rights in the host of the engine) | Finding 7; the engine refuses what the right does not allow, by menu, line, script and AI |
 | 4 | **J. Handing over** (P15.6) | `tests/e2e/handover*.ts`, fixes in F and G | Network cut, hard kill, sleep, take-over in the middle of a command and of an upload: every confirmed command is found again |
-| 4 | **K. Connector** (P15.8) | `server-core/connect`, `apps/server/{mcp,oauth}.rs`, `workbench/src/ai/**` | Official conformance tests for both generations; the current versions of the common AI clients connect; which of them still need dynamic registration is written down; somebody who is not technical connects their AI with the four steps and no help |
-| 4 | **L. Memberships** (P15.11) | `server-core/memberships`, `routes/payments.rs` | The three prices and the example of §7 to the cent; a changed amount is refused; repeated, late and forged messages; read only opens and downloads everything |
-| 5 | **M. Calls in the tab** (second half of P15.9) | `engine-client/src/ai.ts`, undo helper in `crates/engine/src/undoctl.rs` | One call is one undo step, also inside a group of the person; frozen tab gives a clear answer |
-| 5 | **N. Load** (P15.13) | `scripts/load`, `docs/performance.md` | Hundreds of simulated people with an AI on the small server: no lost record, memory below the ceiling |
+| 4 | **K. Connector** (P15.8) | `server-core/connect`, `apps/server/{mcp,oauth}.rs`, `workbench/src/ai/**` | Finding 13; official conformance tests for both generations; the current versions of the common AI clients connect, **and it is written down which of them would still need registration**; somebody who is not technical connects their AI with the four steps and no help |
+| 4 | **L. Memberships** (P15.11, second part of P15.22) | `server-core/memberships`, `routes/payments.rs` | Finding 15 and every row of "Paying, walked through"; the three prices and the example of §7 to the cent; `read_only` looks and downloads, nothing more |
+| 5 | **M. Calls in the tab** (P15.9b) | `engine-client/src/ai.ts`, undo helper in `crates/engine/src/undoctl.rs` | Findings 14, 18; one call is one undo step, also inside a group of the person; frozen tab gives a clear answer |
+| 5 | **N. Load** (P15.13, with P15.23) | `scripts/load`, `docs/performance.md` | 100 people and AIs at once inside the share of §8.6: no lost record; bytes per person measured against §3.6; endless loops slow nobody |
+| 5 | **P. Final pass over the isolation** (P15.12) | `apps/server/tests/isolation` | Every defence of §9.5 taken out once, and its test seen to fail |
 
 A and B come before everything else. D and E can be built with a fixed test session until G is ready.
+
+### 11. What the first version leaves out
+
+The design as a whole is at the limit of what a small team can build **safely**. The following can wait without breaking a rule of the owner. The tables have room for all of it.
+
+| Left out | What it costs |
+|---|---|
+| **Change of the mail address** | Whoever changes it writes to us; it is done by hand after a check and a week's notice to the old address. In return the undo links, half of finding 10 and all of finding 19 fall away |
+| **Registration of older AI programs** | Those that know only the old way cannot connect. K writes down which. If a common one is among them, R-72 brings it back before the opening |
+| **Giving names to versions, stepping through single changes** | The history page offers the days, the hours and a field "as it was on … at …". Every change is kept all the same |
+| **Passing the whole company to another owner** | Done by us, on request and with a check |
+| **Starting without network** | Sealed work waits until the next login with network |
+| **Joining work of two places** (co-editing) | Separate versions that the person compares |
+| Public links, a second process, keys in hardware, authenticator app and passkeys | As decided above; nobody misses them on the first day |
+
+If more has to go, **administrators** are next. No rule asks for them, a third of the tests of §4.3 and most of finding 5 exist only because of them, and the price is that the owner of a company invites and says goodbye to everybody themselves.
+
+**Opening in two steps** lowers the risk without leaving anything out: first single persons, whose drawings have only one wall that can fail, the one between customers; companies as soon as the outside review of the inner wall is done.
 
 ## Alternatives considered
 
@@ -736,26 +1102,37 @@ A and B come before everything else. D and E can be built with a fixed test sess
 | §1 Identity | An external identity provider | R-66 wants the accounts in BidCad, and "one place with a confirmation" would still have to be built. |
 | §1 Password | 8 characters with symbols and digits | People choose predictable patterns; NIST forbids composition rules and asks for 15 without a second factor. |
 | §1 Guessing | Lock the account after failures | A stranger could lock any customer out. |
-| §2 Binding | Compare browser fingerprint and network address | Both change for honest people (update, telephone network) and are easy to copy. |
+| §1 New browser | A button in a mail before the login goes on | It would close finding 11 better. R-83 excludes it, and mail does not count as a second factor. |
+| §1 New browser | A list of stolen passwords of our own | Many gigabytes on a disk that is short. |
+| §2 Binding | Tie a session to exactly one network address | Networks with several ways out would end honest work all day. |
+| §2 Binding | Compare browser fingerprints | They change with updates and are easy to copy. |
 | §2 Binding | Device Bound Session Credentials alone | Missing in two of the big browser families and on Linux. Good as an addition later. |
 | §2 Binding | Sign every request | A signature for each batch and picture, and it stops nothing more: who can sign once can sign always. |
 | §2 Take-over | Newest login wins without asking | R-67. |
 | §2 Take-over | Refuse the new login until the old place logs out | A switched-off computer would lock its owner out. |
+| §3 Pen | One pen per drawing, any number per session | Ten people behind one session could write ten drawings, and an owner could never work in a drawing that lies open in a member's background tab. |
 | §3 Saving | Whole snapshots only | Seconds of work and megabytes for each pause on a large drawing. |
 | §3 Saving | Send changed objects instead of commands | More robust against differences between engine versions, and most of the document model can be serialised already. But it needs a second complete format of a drawing with its own versions, and it leaves ADR-0004. **It is the way out** if the test of §3.1 shows that too many commands need a snapshot. |
-| §3 Saving | The hub of ADR-0004 now | An engine per open drawing on the server: up to hundreds of megabytes each, and no need while one person writes. |
+| §3 Saving | The hub of ADR-0004 now | An engine per open drawing on the server: against R-90, and no need while one person writes. |
+| §3 History | Every version whole | Simple, but more than ten times the disk (§3.6). |
 | §3 Late work | Merge it into the newer drawing | Without the hub nobody can judge the conflict. A separate version loses nothing. |
+| §3 Records | Replay in the working engine with a list of forbidden commands | One forgotten command runs in the session that sees everything. |
 | §4 Separation | One schema or one database per customer | Migrations and connections grow with every person. |
 | §4 Separation | Checks in the server only | One forgotten condition shows foreign drawings. |
+| §4 Separation | The server sets the role for the database | Then a mistake in the server is a mistake in both walls. |
 | §4 Ids | UUID version 7 | Shows when something was made. |
-| §5 Execution | An engine on the server for the AI | The person would not see it, the server would carry the cost, and native engine code can reach the disk. |
+| §5 Execution | An engine on the server for the AI | Against R-90; the person would not see it, and native engine code can reach the disk. |
+| §5 Speed | A limit per minute, hour or day | R-87. One call after the other is limit enough by nature. |
 | §5 Sign-in | A fixed key to copy | It is passed on, never expires and does not end with the session. |
 | §5 Sign-in | Codes to type on another device | A stranger can ask a customer to type one. |
 | §5 Permission | New sign-in in each session | One more trip through the AI client each day; the click of §5.3 gives the same protection. |
 | §5 Sign-in | A library or program of our own | §5.8: nothing to install (R-62), and AI programs on the web cannot reach it. |
 | §5 Tools | All tools with a list of forbidden ones | A new command would be open by default. |
+| §6 Leaving | Drawings follow the seat | Whoever controls the seat would control the drawings (finding 5). |
 | §6 Mails | One account for private use and another for the company | Two logins, two places, and people would use one mail anyway. |
 | §7 Payment | Build charging, invoices and taxes ourselves | Large, regulated, and different in each country. |
+| §8 Doubles | A guard in each route | The one that was forgotten charges twice. |
+| §8 DWG | Conversion on the server | R-90, and the only foreign file format that would be read there. |
 
 ## Consequences
 
@@ -763,50 +1140,58 @@ A and B come before everything else. D and E can be built with a fixed test sess
 
 | Document | No longer true | Still true |
 |---|---|---|
-| ADR-0002 | Sign-in by redirects to somebody else | Worker, `committed`, isolation headers |
-| ADR-0004 | "An op is the committed record" needs §3.1 first. In this version there is no hub: the server orders, it does not execute | Log, snapshots, table shape, later hub at `/ws/drawings/{id}` |
-| ADR-0005 | One journal per tab; "saving to a file or to the server is the system of record": now the log on the server is, continuously | Recovery after a crash from the local journal, child processes for untrusted conversions |
+| ADR-0002 | Sign-in by redirects to somebody else; one opener policy for every page (§5.2) | Worker, `committed`, isolation headers for the app |
+| ADR-0004 | "An op is the committed record" needs §3.1 first. In this version there is no hub: the server orders, it does not execute. Its hub on the server is against R-90; a later one needs another home for the engine | Log, snapshots, table shape |
+| ADR-0005 | One journal per tab; "saving to a file or to the server is the system of record": now the log on the server is, continuously; child processes on the server for conversions | Recovery after a crash from the local journal |
 | ADR-0006 | `SameSite=Lax`; `/mcp` protected by a local token | One origin, ports, local services |
-| `plan.md` §1 (first criterion), §3.2, §5.7, §5.9, §11, phases 7, 8.4 and 13 | No accounts, identity from a host, "no cookies of its own", random ids of version 7, equal files shared between customers | Endpoints, storage, embedding as a component |
-| Skill `axum-backend` | §0, §1, §2, §5, §6, §7, §8, §14 where they forbid accounts, cookies and roles, use version 7 or share files between customers | Thin routes, problem format, 404 rule, limits, streaming, tests with a database |
+| `plan.md` §1 (first criterion), §3.2, §5.7, §5.8, §5.9, §11, phases 7, 8.4 and 13 | No accounts, identity from a host, "no cookies of its own", random ids of version 7, equal files shared between customers, `/convert` and `/plot` on the server, an engine in request handlers | Storage interface, embedding as a component |
 | `packages/workbench/src/host` | "BidCad has no accounts of its own" | The bridge for embedding and for development |
 | `crates/mcp`, `scripts/control.py` | Being the model for the web connector | Tools for development on this computer. `control.py` uses port 47320, which belongs to the server, and must move |
+| Service worker (`apps/web/vite/pwa.ts`) | Keeps every file of the program | Must keep `app` and `use` only while the right lasts (§4.2) |
+
+The skill `axum-backend` was corrected together with this record.
 
 **Good**
 
-- The hard promises (one place, no late write, separation, one connection) are rules of the database. A check forgotten in a route does not break them.
-- The server stays small: it stores, orders and relays.
-- One mechanism for every end of a session, one rule for every reused value, one file for everything an AI may do.
+- The hard promises (one place, no late write, both walls, one connection, nothing twice) are rules of the database. A check forgotten in a route does not break them.
+- The server stays small: it stores, orders and relays. It has no engine, so nothing heavy can move there by accident.
+- One mechanism for every end of a session, for every action that must not happen twice, one file for all rights and one for everything an AI may do.
+- No running costs except the machine that exists, a place for backups outside it, and the provider's share of each payment.
 
 **The price**
 
 - An AI needs an open, awake tab. On a telephone or in a tab hidden for long it will often get "not answering".
-- Taking turns with one account cannot be prevented, only two at a time.
+- Taking turns with one account cannot be prevented, only two at a time. A program that signs for others is found the next day, not at once.
 - Without a second factor, whoever knows the password gets in until the owner reacts.
+- Whoever leaves the computer for 12 hours logs in again.
+- Part of the logic lives in functions of the database. They need tests in SQL and people who can read them.
 - Commands must stay replayable for good. The test makes that visible, but it is work for every new command.
 - Old engine builds must be kept while a drawing depends on them.
-- We operate our own sign-in for AI clients. It is small and follows the standard, and it needs the review of P15.8.
-- One process on one server: when it is down, people can go on drawing in an open tab, but not log in.
-- Hosting itself (address, TLS, proxy, backups with a tested restore, monitoring, mail delivery) needs a record of its own before the first customer.
+- We operate our own sign-in for AI clients. It is small and follows the standard, and it needs the reviews of P15.8 and P15.16.
+- Our own mail server may land in the folder for unwanted mail until its reputation has grown.
+- One shared machine: when it is down, people can go on drawing in an open tab, but not log in.
 
 ## Verification
 
-- Every row of §9 and every gap of §5.8 has a named test, and P15.16 checks that each exists and fails when its defence is taken out.
-- The isolation table (§4.3) runs in the gate for every route, message and tool.
-- §2: ten parallel confirms, a confirm against a logout, lost answers of the proof, the clock moved past each limit. Run against a real database, repeated with random timing.
-- §3: replay of every command; random cuts of the network and hard kills while a scripted person draws. The test counts confirmed commands, and all must be in the drawing, in the log or in a separate version. On the large sample drawings the time a pause costs is measured.
-- §5: conformance tests of both protocol generations, the hostile drawing, and a hidden tab in three browsers.
-- §8: the load test on the size of server named there.
+- Every row of §9.2 and §9.5 and every gap of §5.8 has a named test, and P15.12 and P15.16 check that each exists and fails when its defence is taken out.
+- The isolation table (§4.3) runs in the gate for every route, message and tool; the three tests of §4.4 for every right.
+- §2: ten parallel confirms, a confirm against a logout, lost and late answers of the proof, a power cut after each step, the clock moved past each limit. Run against a real database, repeated with random timing.
+- §3: replay of every command; random cuts of the network and hard kills while a scripted person draws. The test counts confirmed commands, and all must be in the drawing, in the log or in a separate version. After compaction the state after **every single** record is brought back and compared.
+- §5: conformance tests of both protocol generations, the hostile drawing, a hidden tab in three browsers, and an endless loop next to people who draw.
+- §8.2: each row of "Paying, walked through" with a provider that repeats, delays, swaps and swallows messages.
+- §8.5, §8.6: no crate of the engine in the server; 100 people at once inside the share; each ceiling reached on purpose, with nothing lost.
 
 ## References
 
 Looked up on 2026-12-24.
 
-- MCP 2026-07-28: [changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog), [authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), [client registration](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration), [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http), [versions](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning), [tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools), [deprecated features](https://modelcontextprotocol.io/specification/2026-07-28/deprecated), [security practices](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices)
+- MCP 2026-07-28: [changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog), [authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), [its security considerations](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations), [client registration](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration), [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http), [versions](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning), [tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools), [deprecated features](https://modelcontextprotocol.io/specification/2026-07-28/deprecated), [security practices](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices)
 - [`rmcp` and its supported revisions](https://github.com/modelcontextprotocol/rust-sdk)
-- OAuth: [2.1 draft](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/), [RFC 9700 security practice](https://www.rfc-editor.org/rfc/rfc9700), [RFC 9728 resource metadata](https://www.rfc-editor.org/rfc/rfc9728), [RFC 8414 server metadata](https://www.rfc-editor.org/rfc/rfc8414), [RFC 8707 resource indicators](https://www.rfc-editor.org/rfc/rfc8707), [RFC 9207 issuer](https://www.rfc-editor.org/rfc/rfc9207), [RFC 9449 tokens tied to a key](https://www.rfc-editor.org/rfc/rfc9449), [RFC 8252 loopback addresses, §7.3](https://www.rfc-editor.org/rfc/rfc8252#section-7.3), [client ID metadata documents](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)
-- Sessions tied to a device: [W3C draft](https://w3c.github.io/webappsec-dbsc/), [Chrome documentation](https://developer.chrome.com/docs/web-platform/device-bound-session-credentials), [support data](https://github.com/mdn/browser-compat-data/blob/main/http/headers/Secure-Session-Registration.json), [Mozilla's position](https://github.com/mozilla/standards-positions/issues/912), [WebKit](https://github.com/WebKit/standards-positions/issues/281)
-- [WebCrypto, key storage and security considerations](https://www.w3.org/TR/webcrypto-2/) · [Fetch, `keepalive` limit](https://fetch.spec.whatwg.org/) · [Freezing of hidden tabs](https://developer.chrome.com/blog/freezing-on-energy-saver) · [`CompressionStream` support](https://github.com/mdn/browser-compat-data/blob/main/api/CompressionStream.json)
-- Passwords: [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [RFC 9106 Argon2](https://www.rfc-editor.org/rfc/rfc9106)
-- PostgreSQL 18: [row security](https://www.postgresql.org/docs/18/ddl-rowsecurity.html), [`set_config`](https://www.postgresql.org/docs/18/functions-admin.html)
-- Code: `packages/engine-client/src/{journal,client,instance}.ts`, `packages/workbench/src/engine/recovery.ts`, `crates/engine/src/{track,undoctl,vfs}.rs`, `crates/engine/src/cmd/{edit,clipboard,lisp}.rs`, `crates/engine/tests/all/registry_walk.rs`, `crates/mcp/src/{tools,model,server,backend}.rs`, `crates/film/src/write.rs`, `scripts/control.py`
+- OAuth: [2.1 draft](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/), [RFC 9700 security practice, §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2), [RFC 9728 resource metadata](https://www.rfc-editor.org/rfc/rfc9728), [RFC 8414 server metadata](https://www.rfc-editor.org/rfc/rfc8414), [RFC 8707 resource indicators](https://www.rfc-editor.org/rfc/rfc8707), [RFC 9207 issuer](https://www.rfc-editor.org/rfc/rfc9207), [RFC 9449 tokens tied to a key](https://www.rfc-editor.org/rfc/rfc9449), [RFC 8252 loopback addresses, §7.3](https://www.rfc-editor.org/rfc/rfc8252#section-7.3), [client ID metadata documents](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)
+- Sessions tied to a device: [W3C draft](https://w3c.github.io/webappsec-dbsc/), [support data](https://github.com/mdn/browser-compat-data/blob/main/http/headers/Secure-Session-Registration.json), [Mozilla's position](https://github.com/mozilla/standards-positions/issues/912), [WebKit](https://github.com/WebKit/standards-positions/issues/281)
+- Browser: [WebCrypto, key storage](https://www.w3.org/TR/webcrypto-2/), [IndexedDB `durability`](https://developer.mozilla.org/en-US/docs/Web/API/IDBDatabase/transaction) and [its default](https://developer.chrome.com/blog/indexeddb-durability-mode-now-defaults-to-relaxed), [opener policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy), [Fetch, `keepalive` limit](https://fetch.spec.whatwg.org/), [freezing of hidden tabs](https://developer.chrome.com/blog/freezing-on-energy-saver), [`CompressionStream` support](https://github.com/mdn/browser-compat-data/blob/main/api/CompressionStream.json)
+- Passwords: [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/), [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [RFC 9106 Argon2](https://www.rfc-editor.org/rfc/rfc9106), [list of stolen passwords: no key, no cost, five characters of the hash](https://haveibeenpwned.com/API/v3#PwnedPasswords)
+- PostgreSQL 18: [row security](https://www.postgresql.org/docs/18/ddl-rowsecurity.html), [`security definer` functions](https://www.postgresql.org/docs/18/sql-createfunction.html), [locking and the right to update](https://www.postgresql.org/docs/18/sql-select.html), [waiting for a unique value](https://www.postgresql.org/docs/18/index-unique-checks.html), [what is looked at again after waiting](https://www.postgresql.org/docs/18/transaction-iso.html), [`NOTIFY` and its 8,000 bytes](https://www.postgresql.org/docs/18/sql-notify.html), [`set_config`](https://www.postgresql.org/docs/18/functions-admin.html)
+- Keys against doubles: [draft of the IETF, version 09](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/) · [Licences of Redis](https://redis.io/legal/licenses/)
+- Service in front: [body size by plan](https://developers.cloudflare.com/workers/platform/limits/), [timeouts](https://developers.cloudflare.com/fundamentals/reference/connection-limits/), [sockets](https://developers.cloudflare.com/network/websockets/), [what is kept](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), [address of the visitor](https://developers.cloudflare.com/fundamentals/reference/http-headers/), [protection by plan](https://developers.cloudflare.com/ddos-protection/), [terms](https://www.cloudflare.com/service-specific-terms-application-services/)
+- Code: `packages/engine-client/src/{journal,client,instance}.ts`, `packages/workbench/src/engine/recovery.ts`, `crates/engine/src/{track,undoctl,vfs}.rs`, `crates/engine/src/lisp/startup.rs`, `crates/engine/src/cmd/{edit,clipboard,lisp}.rs`, `crates/engine/tests/all/registry_walk.rs`, `crates/mcp/src/{tools,model,server,backend}.rs`, `crates/{mcp,protocol}/Cargo.toml`, `crates/film/src/write.rs`, `apps/web/vite.config.ts`, `scripts/control.py`
