@@ -20,7 +20,7 @@ services:
     restart: "no"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-bidcad}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bidcad_dev_only}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?is empty. scripts/dev.sh draws one into .env (docs/dev-setup.md)}
       POSTGRES_DB: ${POSTGRES_DB:-bidcad}
     ports:
       - "127.0.0.1:${BIDCAD_PG_PORT:-47332}:5432"
