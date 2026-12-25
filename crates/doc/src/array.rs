@@ -44,7 +44,7 @@ pub struct ArrayParams {
 }
 
 /// ARRAYEDIT Source in progress: the array's source objects placed in the drawing for editing.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SourceEdit {
     /// The array (block reference) being edited.
     pub array: crate::Handle,

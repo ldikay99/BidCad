@@ -7,7 +7,9 @@
 #![forbid(unsafe_code)]
 
 mod array;
+pub mod change;
 mod constraint;
+pub mod digest;
 mod entity;
 mod extents;
 mod gdt;
@@ -29,6 +31,7 @@ pub use array::*;
 pub use bidcad_color as color;
 pub use bidcad_geom as geom;
 pub use constraint::*;
+pub use digest::{Digest, DigestCache};
 pub use entity::*;
 pub use extents::{MAX_BLOCK_DEPTH, entity_bounds};
 pub use gdt::*;
