@@ -1,0 +1,39 @@
+[package]
+name = "bidcad-server-core"
+description = "BidCad server: accounts, places, workspaces, drawings, companies, memberships and the connection of an AI, without HTTP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Of our own crates only bidcad-web-protocol, never one that carries the engine (R-90, ADR-0009 §8.5).
+[dependencies]
+bidcad-web-protocol = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+hmac = { workspace = true }
+rand = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+# Declared by the frame (P15.2a) so that the pieces need not touch this file. Whoever uses one takes it out here.
+[package.metadata.cargo-machete]
+ignored = [
+    "bidcad-web-protocol", "bytes", "futures-util", "hmac", "proptest", "rand", "serde", "serde_json",
+    "sha2", "sqlx", "subtle", "thiserror", "time", "tokio", "tokio-util", "tracing", "uuid",
+]
