@@ -549,6 +549,7 @@ Replaces "no accounts" in §5.7, phase 7 and phase 13. Values the owner can stil
 - P15.15 README as a product page and the manual in `docs/`, kept up to date with every delivery (R-65). — `docs-writer`
 - P15.16 Complete security review before opening to the public. — `security-auditor`
 - P15.17 Later: one-time codes and authenticator apps (R-67). — `backend-engineer`
+- P15.18 Help > Licenses: one plain list of the libraries that reach the customer, with licence and address, made from the lock files, and a check that fails when one is missing (R-74). — `compliance-auditor` + `frontend-engineer`
 
 ### Phase 14 — BidCad as a program to sell (added 2026-12-22, owner request; executable and installer DROPPED by the owner 2026-12-24, R-62)
 Goal: one executable the customer opens; it shows BidCad in the browser from localhost and lets an AI drive it over MCP, without the project and without readable code. One payment. Nothing that runs on a customer's computer is impossible to copy: the aim is that copying costs more than buying.

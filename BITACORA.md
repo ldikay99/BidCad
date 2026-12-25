@@ -18,6 +18,16 @@
 
 ## 2026-12-24
 
+### 2026-12-24 20:51 -05 — The licences of libraries get one small place (R-74)
+- **What changed:** The owner first refused a page of notices (R-73) and then allowed the licences of libraries to be mentioned in a small place nobody runs into. DWG files can therefore be opened in the browser if the library works there. Task P15.18 added.
+- **Files:** REGLAS.md, plan.md, TAREAS.md
+- **Commits:** this one
+- **Gate:** rehearsal: Rust 3588 of 3588 passed, clippy clean; interface tests being repeated in parts
+- **Push:** with this entry
+- **Agents/models:** orchestrator (opus)
+- **Cleanup:** none
+- **Notes:** Open: money back within 14 days; country of the bank that receives the money.
+
 ### 2026-12-24 20:41 -05 — Prices approved by the owner (R-71) and a clear AI connection (R-72)
 - **What changed:** The owner approved 249 a month, 690 a quarter and 2,490 a year per person in US dollars, the same for places of a company, without offers for first customers. Connecting an AI must be understandable for anybody. Research on formats added to P15.14.
 - **Files:** REGLAS.md, TAREAS.md
