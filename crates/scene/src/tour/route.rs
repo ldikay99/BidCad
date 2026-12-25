@@ -1,6 +1,9 @@
 //! Ways from one place to another that go round things: on foot through the doors, or outside
 //! around the building.
 
+use std::cell::OnceCell;
+use std::rc::Rc;
+
 use bidcad_geom::{Vec2, Vec3};
 
 use super::nav::Nav;
@@ -18,14 +21,21 @@ const ELBOW: f64 = 0.42;
 const TALL: f64 = 2.6;
 
 /// The model as something to walk in.
+#[derive(Clone)]
 pub(super) struct Ground<'a> {
     pub solids: &'a Solids,
-    pub nav: Option<Nav>,
+    scene: &'a Scene,
+    /// Surveyed for the first who asks for it, and for all who share it.
+    nav: Rc<OnceCell<Option<Nav>>>,
 }
 
 impl<'a> Ground<'a> {
-    pub fn new(scene: &Scene, solids: &'a Solids) -> Ground<'a> {
-        Ground { nav: Nav::new(scene, solids), solids }
+    pub fn new(scene: &'a Scene, solids: &'a Solids) -> Ground<'a> {
+        Ground { solids, scene, nav: Rc::default() }
+    }
+
+    pub fn nav(&self) -> Option<&Nav> {
+        self.nav.get_or_init(|| Nav::new(self.scene, self.solids)).as_ref()
     }
 
     /// Whether one can move in a straight line.
@@ -39,7 +49,7 @@ impl<'a> Ground<'a> {
 
     /// The way on foot as a line of eyes a step apart, round and in the middle of doors.
     pub fn walk(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
-        let nav = self.nav.as_ref()?;
+        let nav = self.nav()?;
         self.walk_between(self.foot(nav, from)?, self.foot(nav, to)?)
     }
 
@@ -49,7 +59,7 @@ impl<'a> Ground<'a> {
     }
 
     pub fn walk_between(&self, a: u32, b: u32) -> Option<Vec<Vec3>> {
-        let nav = self.nav.as_ref()?;
+        let nav = self.nav()?;
         let way = nav.way(a, b)?;
         Some(self.rounded(nav, way))
     }
@@ -124,7 +134,7 @@ impl<'a> Ground<'a> {
 
     /// From high up to the ground and on foot from there.
     fn down(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
-        let nav = self.nav.as_ref()?;
+        let nav = self.nav()?;
         let (lo, hi) = self.solids.bounds?;
         let end = self.foot(nav, to)?;
         let (middle, half) = (((lo + hi) * 0.5).xy(), (hi - lo).xy() * 0.5);

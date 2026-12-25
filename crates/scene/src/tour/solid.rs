@@ -1,6 +1,6 @@
 //! What a camera must not go through, the doors it may go through and the rooms it may visit.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bidcad_doc::{Category3d, Drawing, EntityKind, Handle, Model3d, OpeningKind, Shape3d, WallSide};
@@ -8,7 +8,7 @@ use bidcad_geom::{Mat4, PolyVertex, Vec2, Vec3, point_in_polygon, shoelace};
 use bidcad_mesh::{Bvh, TriMesh};
 
 use super::Motion;
-use super::boxes::Boxes;
+use super::boxes::{Boxes, meet};
 use crate::build::opening::Fill;
 use crate::build::{mat, path};
 use crate::{Node, Scene, SceneMesh};
@@ -193,6 +193,21 @@ struct Body {
     glass: Arc<Vec<(u32, u32)>>,
 }
 
+/// What the tree of a mesh is made of: the mesh and which of its leaves are left out.
+#[derive(PartialEq, Eq, Hash)]
+struct Key {
+    mesh: *const SceneMesh,
+    shut: Vec<u32>,
+}
+
+/// The tree of a mesh and its panes.
+type Made = Option<(Arc<Bvh>, Arc<Vec<(u32, u32)>>)>;
+
+/// The doors of a node that are shut.
+fn shut_of(node: &Node, doors: &[Door]) -> Vec<u32> {
+    doors.iter().filter(|d| d.wall == node.handle && d.shut()).map(|d| d.index as u32).collect()
+}
+
 pub(super) fn closet(size: Vec3) -> bool {
     size.z > 1.7 && size.x.min(size.y) < 0.8
 }
@@ -202,6 +217,8 @@ pub(super) fn closet(size: Vec3) -> bool {
 pub struct Solids {
     bodies: Vec<Body>,
     boxes: Boxes,
+    /// Furniture that is tall and flat.
+    closets: HashSet<Handle>,
     pub doors: Vec<Door>,
     /// Name, object and kind of the nodes of the scene.
     names: Vec<(String, Handle, Category3d)>,
@@ -224,7 +241,7 @@ fn box_of(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
 /// Triangles of a node in the coordinates of its mesh, without the leaves of doors that are
 /// shut: a person opens them. Glass stays; which triangles are glass comes with them.
 pub(super) fn triangles(node: &Node, mesh: &SceneMesh, doors: &[Door]) -> (Vec<[u32; 3]>, Vec<(u32, u32)>) {
-    let shut: Vec<u32> = doors.iter().filter(|d| d.wall == node.handle && d.shut()).map(|d| d.index as u32).collect();
+    let shut = shut_of(node, doors);
     let left = mesh.without(|m| shut.contains(&m.of));
     let at = |i: u32| left.partition_point(|t| t.0 * 3 < i as usize) as u32;
     let panes = mesh.parts.iter().filter(|p| p.name == "glass").map(|p| (at(p.start), at(p.start.saturating_add(p.count))));
@@ -232,26 +249,29 @@ pub(super) fn triangles(node: &Node, mesh: &SceneMesh, doors: &[Door]) -> (Vec<[
     (left.into_iter().map(|t| t.1).collect(), panes)
 }
 
-/// Whether two boxes meet.
-fn meet(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {
-    a.0.x <= b.1.x && b.0.x <= a.1.x && a.0.y <= b.1.y && b.0.y <= a.1.y && a.0.z <= b.1.z && b.0.z <= a.1.z
-}
-
 impl Solids {
     /// Everything of the scene that comes into `region`, or all of it.
     pub fn new(d: &Drawing, scene: &Scene, region: Option<(Vec3, Vec3)>) -> Solids {
-        Solids::made(d, scene, region, false)
+        Solids::made(d, scene, region, false, HashMap::new())
+    }
+
+    /// All of a scene that differs in some doors from `was`, whose solids these are: what did not change is taken from them.
+    pub fn again(&self, was: &Scene, d: &Drawing, scene: &Scene) -> Solids {
+        let known = self.bodies.iter().filter_map(|b| {
+            let n = was.nodes.get(b.node)?;
+            let shut = shut_of(n, &self.doors);
+            Some((Key { mesh: Arc::as_ptr(was.meshes.get(n.mesh as usize)?), shut }, Some((b.bvh.clone(), b.glass.clone()))))
+        });
+        Solids::made(d, scene, None, false, known.collect())
     }
 
     /// All of the scene as it is seen: doors that are shut are in the way.
     pub fn as_drawn(d: &Drawing, scene: &Scene) -> Solids {
-        Solids::made(d, scene, None, true)
+        Solids::made(d, scene, None, true, HashMap::new())
     }
 
-    fn made(d: &Drawing, scene: &Scene, region: Option<(Vec3, Vec3)>, leaves: bool) -> Solids {
+    fn made(d: &Drawing, scene: &Scene, region: Option<(Vec3, Vec3)>, leaves: bool, mut known: HashMap<Key, Made>) -> Solids {
         let doors = doors(d);
-        type Made = Option<(Arc<Bvh>, Arc<Vec<(u32, u32)>>)>;
-        let mut shared: HashMap<u32, Made> = HashMap::new();
         let mut boxes: HashMap<u32, (Vec3, Vec3)> = HashMap::new();
         let mut out = Solids {
             names: scene.nodes.iter().map(|n| (n.name.clone(), n.handle, n.category)).collect(),
@@ -275,18 +295,19 @@ impl Solids {
             if region.is_some_and(|r| !meet(r, (lo, hi))) {
                 continue;
             }
-            let has_door = !leaves && doors.iter().any(|d| d.wall == n.handle && d.shut());
+            let shut = if leaves { Vec::new() } else { shut_of(n, &doors) };
             let make = || {
                 let (tris, glass) = triangles(n, mesh, if leaves { &[] } else { &doors });
                 let t = TriMesh::from_triangles(mesh.positions.iter().map(|p| vec(*p)).collect(), tris, 0).ok()?;
                 Some((Arc::new(Bvh::new(&t).ok()?), Arc::new(glass)))
             };
-            let bvh = if has_door { make() } else { shared.entry(n.mesh).or_insert_with(make).clone() };
+            let bvh = known.entry(Key { mesh: Arc::as_ptr(mesh), shut }).or_insert_with(make).clone();
             if let Some((bvh, glass)) = bvh {
                 out.bodies.push(Body { node: i, lo, hi, to_local, place: n.transform, bvh, glass });
             }
         }
         out.boxes = Boxes::new(&out.bodies.iter().map(|b| (b.lo, b.hi)).collect::<Vec<_>>());
+        out.closets = out.things().filter(|(_, _, c, lo, hi)| *c == Category3d::Furniture && closet(*hi - *lo)).map(|t| t.1).collect();
         out.doors = doors;
         out
     }
@@ -297,18 +318,8 @@ impl Solids {
         if !(a.is_finite() && b.is_finite()) || d == Vec3::ZERO {
             return None;
         }
-        let segment = box_of([a, b].into_iter());
-        let mut best: Option<(f64, usize)> = None;
-        for body in self.bodies.iter().filter(|o| meet(segment, (o.lo, o.hi))) {
-            let o = body.to_local.apply(a);
-            let limit = best.map_or(1.0, |b| b.0);
-            if let Some(h) = body.bvh.ray(o, body.to_local.apply(b) - o, limit)
-                && best.is_none_or(|b| h.t < b.0)
-            {
-                best = Some((h.t, body.node));
-            }
-        }
-        best.map(|(t, n)| (t, a + d * t, n))
+        let (t, i, _) = self.first(a, d, 1.0)?;
+        Some((t, a + d * t, self.bodies.get(i)?.node))
     }
 
     /// What one sees from `at` in a direction of unit length: how far away, where, of which object and of
@@ -317,6 +328,16 @@ impl Solids {
         if !(at.is_finite() && dir.is_finite() && reach > 0.0) {
             return None;
         }
+        let (t, i, tri) = self.first(at, dir, reach)?;
+        let b = self.bodies.get(i)?;
+        let (_, handle, category) = self.names.get(b.node)?;
+        let pane = b.glass.iter().any(|(from, to)| (*from..*to).contains(&tri))
+            && matches!(category, Category3d::Wall | Category3d::Door | Category3d::Window);
+        Some((t, at + dir * t, *handle, if pane { Category3d::Window } else { *category }))
+    }
+
+    /// The first thing a ray meets: how far away in lengths of `dir`, the number of its body and the triangle.
+    fn first(&self, at: Vec3, dir: Vec3, reach: f64) -> Option<(f64, usize, u32)> {
         let mut best: Option<(f64, usize, u32)> = None;
         self.boxes.ray(at, dir, reach, |i, limit| {
             let Some(b) = self.bodies.get(i) else { return limit };
@@ -330,12 +351,7 @@ impl Solids {
                 _ => limit,
             }
         });
-        let (t, i, tri) = best?;
-        let b = self.bodies.get(i)?;
-        let (_, handle, category) = self.names.get(b.node)?;
-        let pane = b.glass.iter().any(|(from, to)| (*from..*to).contains(&tri))
-            && matches!(category, Category3d::Wall | Category3d::Door | Category3d::Window);
-        Some((t, at + dir * t, *handle, if pane { Category3d::Window } else { *category }))
+        best
     }
 
     /// The nodes of the scene with their boxes.
@@ -345,7 +361,7 @@ impl Solids {
 
     /// Tall and flat furniture: nobody looks at a closet.
     pub(super) fn closet(&self, h: Handle) -> bool {
-        self.things().any(|(_, o, c, lo, hi)| o == h && c == Category3d::Furniture && closet(hi - lo))
+        self.closets.contains(&h)
     }
 
     pub(super) fn touching(&self, p: Vec3, far: f64) -> bool {
@@ -363,7 +379,17 @@ impl Solids {
     }
 
     fn inside(&self, p: Vec3) -> Option<usize> {
-        self.bodies.iter().filter(|b| meet((p, p), (b.lo, b.hi))).find(|b| b.bvh.contains(b.to_local.apply(p))).map(|b| b.node)
+        self.near(p, p).find(|b| b.bvh.contains(b.to_local.apply(p))).map(|b| b.node)
+    }
+
+    /// The bodies that come into a box, in their order.
+    fn near(&self, lo: Vec3, hi: Vec3) -> impl Iterator<Item = &Body> {
+        self.boxes.near((lo, hi)).into_iter().filter_map(|i| self.bodies.get(i)).filter(move |b| meet((lo, hi), (b.lo, b.hi)))
+    }
+
+    /// Nothing comes into a box.
+    pub(super) fn empty(&self, lo: Vec3, hi: Vec3) -> bool {
+        self.near(lo, hi).next().is_none()
     }
 
     /// The room a camera at `p` has, up to [`TOUCH`]: some stand in the very corner of a room.
@@ -374,10 +400,6 @@ impl Solids {
     /// Something closer to `p` than `far`.
     fn touches(&self, p: Vec3, far: f64) -> Option<(Vec3, usize)> {
         let reach = Vec3::new(far, far, far);
-        let near: Vec<&Body> = self.bodies.iter().filter(|b| meet((p - reach, p + reach), (b.lo, b.hi))).collect();
-        if near.is_empty() {
-            return None;
-        }
         const D: f64 = std::f64::consts::FRAC_1_SQRT_2;
         const AROUND: [(f64, f64, f64); 10] = [
             (1.0, 0.0, 0.0),
@@ -391,7 +413,7 @@ impl Solids {
             (D, -D, 0.0),
             (-D, -D, 0.0),
         ];
-        near.iter().find_map(|b| {
+        self.near(p - reach, p + reach).find_map(|b| {
             let o = b.to_local.apply(p);
             AROUND.iter().find_map(|(x, y, z)| {
                 let e = p + Vec3::new(*x, *y, *z) * far;
@@ -535,3 +557,7 @@ pub fn doors_passed(m: &Motion, solids: &Solids) -> Vec<(usize, usize)> {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "solid_tests.rs"]
+mod tests;

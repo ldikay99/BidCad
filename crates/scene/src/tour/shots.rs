@@ -34,6 +34,12 @@ const MOVED: usize = 12;
 /// Moves that are looked at with more rays, and places on each side of a thing that are tried with all lenses.
 const CLOSELY: usize = 4;
 const FROM_A_SIDE: usize = 5;
+/// No other lens makes a place so much better.
+const LENS_GAINS: f64 = 0.8;
+/// How much better a move can be than the place it is made from.
+const MOVE_GAINS: f64 = 0.25;
+/// Less of a building than this in a picture breaks a rule.
+const SEEN: f64 = 0.4;
 /// Rooms a film looks into.
 const MOST_ROOMS: usize = 24;
 /// A film has so many shots at least, if there is something to see, and its shots are at least so good.
@@ -241,6 +247,18 @@ fn picture(solids: &Solids, q: &Pose, about: &Subject, (nx, ny): (usize, usize))
     out
 }
 
+/// How good a picture is, without measuring all of it when too little of a building is seen: that alone breaks a rule.
+fn rated(solids: &Solids, q: &Pose, about: &Subject, rays: (usize, usize)) -> (f64, Picture) {
+    if about.outside {
+        let p = Picture { seen: seen(solids, q, about), ..Picture::default() };
+        if p.seen < SEEN {
+            return (-1.0, p);
+        }
+    }
+    let p = picture(solids, q, about, rays);
+    (worth(&p, about.outside), p)
+}
+
 /// How much of the subject is in the picture and in sight: its middle and points around it.
 fn seen(solids: &Solids, q: &Pose, about: &Subject) -> f64 {
     let (f, r) = (q.forward(), q.right());
@@ -282,7 +300,7 @@ fn worth(p: &Picture, outside: bool) -> f64 {
             - 1.8 * over(p.subject, 0.45)
             - 1.5 * over(0.14, p.subject)
             - 2.0 * over(p.filled, 0.16);
-        return if p.touching > 0.0 || p.filled > 0.4 || p.front > 0.4 || p.seen < 0.4 { s.min(0.0) - 1.0 } else { s };
+        return if p.touching > 0.0 || p.filled > 0.4 || p.front > 0.4 || p.seen < SEEN { s.min(0.0) - 1.0 } else { s };
     }
     let s = 2.0 * p.things.min(0.45) + 0.5 * full(p.subject, 0.12) + 0.8 * p.seen + 0.7 * full(p.depth, 0.5) + 0.35 * full(p.windows, 0.07)
         - 2.4 * over(p.bare, 0.36)
@@ -442,7 +460,13 @@ struct Thing {
 type Rated = (f64, Frame, usize);
 
 impl<'a> Director<'a> {
-    pub fn new(scene: &Scene, solids: &'a Solids, rooms: &'a [Room]) -> Director<'a> {
+    pub fn new(scene: &'a Scene, solids: &'a Solids, rooms: &'a [Room]) -> Director<'a> {
+        Director::on(Ground::new(scene, solids), scene, rooms)
+    }
+
+    /// With a ground that others know as well.
+    pub(super) fn on(ground: Ground<'a>, scene: &Scene, rooms: &'a [Room]) -> Director<'a> {
+        let solids = ground.solids;
         let mut by: HashMap<Handle, usize> = HashMap::new();
         let mut things: Vec<Thing> = Vec::new();
         for (name, handle, category, lo, hi) in solids.things() {
@@ -457,7 +481,7 @@ impl<'a> Director<'a> {
                 }
             }
         }
-        let mut out = Director { solids, ground: Ground::new(scene, solids), rooms, things, building: None, front: None };
+        let mut out = Director { solids, ground, rooms, things, building: None, front: None };
         out.building = out.house().or_else(|| super::building(scene));
         out.front = out.way_in();
         out
@@ -630,7 +654,8 @@ impl<'a> Director<'a> {
         out.sort_by(|a, b| b.0.total_cmp(&a.0));
         // The best from every side are looked at with all lenses.
         let mut done: HashMap<(usize, i64), usize> = HashMap::new();
-        for q in &mut out {
+        let least = out.first().map_or(0.0, |q| q.0) - LENS_GAINS;
+        for q in out.iter_mut().take_while(|q| q.0 >= least) {
             let Some(s) = subjects.get(q.2) else { continue };
             let v = (q.1.eye - s.middle()).xy();
             let side = done.entry((q.2, (v.y.atan2(v.x) / (TAU / 8.0)).floor() as i64)).or_insert(0);
@@ -657,7 +682,7 @@ impl<'a> Director<'a> {
             for (side, low) in [1.0, -1.0].into_iter().flat_map(|a| lows.iter().map(move |b| (a, *b))) {
                 let f = self.frame(eye, s, *lens, side, low);
                 let q = f.from(eye);
-                let mut w = worth(&picture(self.solids, &q, s, COARSE), s.outside) + self.angle(eye, s) - s.less;
+                let mut w = rated(self.solids, &q, s, COARSE).0 + self.angle(eye, s) - s.less;
                 // Long lenses look like cinema, wide ones like an advertisement.
                 w += (lens - 24.0) * 0.006;
                 if best.as_ref().is_none_or(|b| w > b.0) {
@@ -678,8 +703,9 @@ impl<'a> Director<'a> {
         0.35 * corner + self.front.map_or(0.0, |f| 0.3 * v.dot(f))
     }
 
-    /// How good a move is, all of it; `None` when the camera would go through something.
-    fn judge(&self, stops: &[TourStop3d], s: &Subject, kind: ShotKind, rays: (usize, usize), moments: usize) -> Option<f64> {
+    /// How good a move is, all of it; `None` when the camera would go through something. `poor`: how poor it is matters as
+    /// well, else it is not looked at further once it breaks a rule.
+    fn judge(&self, stops: &[TourStop3d], s: &Subject, kind: ShotKind, (rays, moments): ((usize, usize), usize), poor: bool) -> Option<f64> {
         let m = Motion::new(stops, false)?;
         if (0..m.stretches()).any(|i| crossing(&m, i, self.solids).is_some()) {
             return None;
@@ -690,8 +716,12 @@ impl<'a> Director<'a> {
         for i in 0..moments {
             let part = i as f64 / (moments.max(2) - 1) as f64;
             let q = m.at(long * part);
-            let p = picture(self.solids, &q, s, rays);
-            let mut w = worth(&p, s.outside);
+            let (mut w, p) = if poor || kind == ShotKind::Reveal {
+                let p = picture(self.solids, &q, s, rays);
+                (worth(&p, s.outside), p)
+            } else {
+                rated(self.solids, &q, s, rays)
+            };
             if kind == ShotKind::Reveal && part < 0.4 && p.touching == 0.0 && p.filled < 0.42 && p.bare < 0.7 {
                 // It is meant not to show it yet.
                 w = w.max(0.6);
@@ -701,6 +731,9 @@ impl<'a> Director<'a> {
             }
             last = p.seen;
             (worst, sum) = (worst.min(w), sum + w);
+            if !poor && worst <= -1.0 {
+                return Some(worst);
+            }
         }
         let mut score = worst * 0.65 + sum / moments.max(1) as f64 * 0.35;
         if kind == ShotKind::Reveal {
@@ -709,21 +742,21 @@ impl<'a> Director<'a> {
         Some(score)
     }
 
-    /// The best shot of a kind from the best places.
-    fn shoot(&self, kind: ShotKind, seconds: f64, frames: &[Rated], subjects: &[Subject]) -> Option<(Shot, Frame)> {
+    /// The best shot of a kind from the best places, if there may be one better than `least`.
+    fn shoot(&self, kind: ShotKind, seconds: f64, frames: &[Rated], subjects: &[Subject], least: f64) -> Option<(Shot, Frame)> {
         let mut found: Vec<(Shot, &Frame, &Subject, f64)> = Vec::new();
-        let mut most = f64::NEG_INFINITY;
+        let (mut most, poor) = (least, least == f64::NEG_INFINITY);
         for (still, f, n) in frames.iter().take(MOVED) {
             let Some(s) = subjects.get(*n) else { continue };
             // No move is much better than the place it is made from.
-            if most > still + 0.25 {
+            if most > still + MOVE_GAINS {
                 break;
             }
             for amount in [1.0, 0.6, 0.35] {
                 let mut any = false;
                 for side in [1.0, -1.0] {
                     let stops = stops_of(&f.go(kind, side, amount, seconds), seconds);
-                    let Some(score) = self.judge(&stops, s, kind, COARSE, 3) else { continue };
+                    let Some(score) = self.judge(&stops, s, kind, (COARSE, 3), poor) else { continue };
                     // A move that is hardly one is no shot.
                     let less = (1.0 - amount) * 0.12 + s.less;
                     let score = score - less;
@@ -742,7 +775,7 @@ impl<'a> Director<'a> {
         // The few best are looked at closely.
         found.sort_by(|a, b| b.0.score.total_cmp(&a.0.score));
         let close = found.into_iter().take(CLOSELY).filter_map(|(mut shot, f, s, less)| {
-            shot.score = self.judge(&shot.stops, s, kind, FINE, 5)? - less;
+            shot.score = self.judge(&shot.stops, s, kind, (FINE, 5), poor)? - less;
             Some((shot, f.clone()))
         });
         close.reduce(|a, b| if b.0.score > a.0.score { b } else { a })
@@ -838,15 +871,15 @@ impl<'a> Director<'a> {
             }
         };
         let seen = matches!(about, About::Seen(_));
-        let found = self.shoot(kind, seconds, &frames, &subjects).map(|s| s.0);
+        let found = self.shoot(kind, seconds, &frames, &subjects, if seen { f64::NEG_INFINITY } else { 0.0 }).map(|s| s.0);
         // Who asks for what the view shows chose the picture.
         found
             .filter(|s| seen || s.score > 0.0)
             .ok_or_else(|| if seen { "There is no room for this move from here: something stands in the way.".into() } else { nothing.to_string() })
     }
 
-    /// The best shot of these kinds of the building, or of a room.
-    pub(super) fn best(&self, kinds: &[ShotKind], room: Option<&Room>, seconds: f64) -> Option<Shot> {
+    /// The best shot of these kinds of the building, or of a room, if it is better than `least`.
+    pub(super) fn best(&self, kinds: &[ShotKind], room: Option<&Room>, seconds: f64, least: f64) -> Option<Shot> {
         let (frames, subjects) = match room {
             Some(r) => self.inside(r),
             None => {
@@ -854,8 +887,14 @@ impl<'a> Director<'a> {
                 (self.outside(&s), s)
             }
         };
-        let shots = kinds.iter().filter_map(|k| self.shoot(*k, seconds, &frames, &subjects)).map(|s| s.0).filter(|s| s.score > 0.0);
-        shots.reduce(|a, b| if b.score > a.score { b } else { a })
+        let mut best: Option<Shot> = None;
+        for k in kinds {
+            let least = best.as_ref().map_or(least.max(0.0), |b| b.score);
+            if let Some((s, _)) = self.shoot(*k, seconds, &frames, &subjects, least).filter(|s| s.0.score > least) {
+                best = Some(s);
+            }
+        }
+        best
     }
 
     /// Whether a picture shows all of the building, and nothing stands before it.
@@ -889,7 +928,7 @@ impl<'a> Director<'a> {
             let list: Vec<Rated> = around.iter().filter(|r| apart(&r.1)).cloned().collect();
             let mut best: Option<(Shot, Frame)> = None;
             for (i, k) in kinds.iter().filter(|k| Some(**k) != before).enumerate() {
-                if let Some((mut s, f)) = self.shoot(*k, k.seconds(), &list, &house) {
+                if let Some((mut s, f)) = self.shoot(*k, k.seconds(), &list, &house, 0.0) {
                     s.score -= i as f64 * 0.05;
                     if s.score > 0.0 && best.as_ref().is_none_or(|b| s.score > b.0.score) {
                         best = Some((s, f));
@@ -920,7 +959,7 @@ impl<'a> Director<'a> {
             let kinds = [ShotKind::Slide, ShotKind::PushIn, ShotKind::HalfOrbit, ShotKind::Rise, ShotKind::Reveal, ShotKind::PullOut];
             let mut best: Option<(f64, Shot, Frame)> = None;
             for k in kinds {
-                let Some((s, f)) = self.shoot(k, k.seconds(), frames, subjects).filter(|s| s.0.score > 0.0) else { continue };
+                let Some((s, f)) = self.shoot(k, k.seconds(), frames, subjects, 0.0).filter(|s| s.0.score > 0.0) else { continue };
                 let rank = s.score - f64::from(used.get(&k).copied().unwrap_or(0)) * 0.22 - if before == Some(k) { 0.5 } else { 0.0 };
                 if best.as_ref().is_none_or(|b| rank > b.0) {
                     best = Some((rank, s, f));

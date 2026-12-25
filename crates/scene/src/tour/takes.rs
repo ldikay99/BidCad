@@ -37,7 +37,8 @@ pub fn flight_in_takes(scene: &Scene, solids: &Solids, rooms: &[Room], o: &Fligh
     if told || o.style != Style::Drone || !o.seconds.is_finite() {
         return Ok(one);
     }
-    Ok(cut(&mut pilot, &Director::new(scene, solids, rooms), rooms, o, &one).unwrap_or(one))
+    let director = Director::on(pilot.ground.clone(), scene, rooms);
+    Ok(cut(&mut pilot, &director, rooms, o, &one).unwrap_or(one))
 }
 
 /// `None`: nothing better than `one`.
@@ -50,7 +51,7 @@ fn cut(pilot: &mut Pilot, director: &Director, rooms: &[Room], o: &Flight, one: 
     if left < LEAST {
         return None;
     }
-    let of_all = |seconds: f64| director.best(&[ShotKind::PullOut, ShotKind::Rise, ShotKind::HalfOrbit, ShotKind::Slide], None, seconds);
+    let of_all = |seconds: f64| director.best(&[ShotKind::PullOut, ShotKind::Rise, ShotKind::HalfOrbit, ShotKind::Slide], None, seconds, 0.0);
     if upper.is_empty()
         && one.out
         && let Some(m) = Motion::new(&one.stops, false)
@@ -88,7 +89,11 @@ fn cut(pilot: &mut Pilot, director: &Director, rooms: &[Room], o: &Flight, one: 
     let main = below.last().copied().or_else(|| one.rooms.first().map(|r| Place::Room(r.1)))?;
     // Up the stairs in one take when there is time for it.
     let calm = left / HURRY;
-    let climbs = upper.iter().map(|r| Place::Room(r.handle)).find_map(|r| fly(&[main], r, left, calm).or_else(|| fly(&[], r, left, calm)));
+    let climbs = upper.iter().map(|r| Place::Room(r.handle)).find_map(|r| {
+        // Too far on the shortest way is too far through another room.
+        let direct = fly(&[], r, left, calm)?;
+        fly(&[main], r, left, calm).or(Some(direct))
+    });
     if let Some(f) = climbs {
         return Some(joined(f, &[end], left, whole));
     }
@@ -99,9 +104,15 @@ fn cut(pilot: &mut Pilot, director: &Director, rooms: &[Room], o: &Flight, one: 
     // Else a look into the best room there is upstairs.
     if left - look >= LEAST {
         let kinds = [ShotKind::PushIn, ShotKind::Slide, ShotKind::Reveal];
-        let good = |s: &(Shot, &Room)| s.0.score + 0.12 * s.1.area.max(1.0).ln();
-        let shots = upper.iter().filter_map(|r| Some((director.best(&kinds, Some(r), look)?, *r)));
-        if let Some((shot, r)) = shots.reduce(|a, b| if good(&b) > good(&a) { b } else { a })
+        let mut best: Option<(f64, Shot, &Room)> = None;
+        for r in &upper {
+            let large = 0.12 * r.area.max(1.0).ln();
+            let least = best.as_ref().map_or(0.0, |b| b.0 - large);
+            if let Some(shot) = director.best(&kinds, Some(r), look, least) {
+                best = Some((shot.score + large, shot, r));
+            }
+        }
+        if let Some((_, shot, r)) = best
             && let Some(mut f) = stays(left - look)
         {
             f.rooms.push((r.name.clone(), r.handle));

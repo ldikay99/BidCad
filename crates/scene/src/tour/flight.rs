@@ -4,7 +4,6 @@
 //! The way is one smooth line with an even speed. The camera looks where it will be a moment
 //! later, turns without haste and keeps the horizon level.
 
-use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -154,6 +153,14 @@ impl Air {
                 continue;
             }
             let hit = |from: Vec3, dir: Vec3, far: f64| solids.sight(from, dir, far).is_some();
+            // Most of the air of a room has nothing in it.
+            let r = Vec3::new(half, half, 0.3);
+            if solids.empty(p.to3(air.z) - r, p.to3(air.z) + r) {
+                if let Some(c) = air.clear.get_mut(i) {
+                    *c = 1e3;
+                }
+                continue;
+            }
             let blocked = hit(p.to3(air.z - 0.3), Vec3::Z, 0.6)
                 || [-0.26, 0.0, 0.26].iter().any(|dz| {
                     let q = p.to3(air.z + dz);
@@ -411,8 +418,8 @@ pub(super) struct Pilot<'a> {
     wide: f64,
     pub(super) worth: Worth<'a>,
     airs: Vec<(f64, Option<Air>)>,
-    /// Where one can walk, once it was asked for.
-    ground: OnceCell<Ground<'a>>,
+    /// Where one can walk.
+    pub(super) ground: Ground<'a>,
 }
 
 impl<'a> Pilot<'a> {
@@ -433,12 +440,8 @@ impl<'a> Pilot<'a> {
             wide: (fov_of(lens_for(o)) / 2.0).tan(),
             worth: Worth::new(solids, rooms),
             airs: Vec::new(),
-            ground: OnceCell::new(),
+            ground: Ground::new(scene, solids),
         }
-    }
-
-    fn ground(&self) -> &Ground<'a> {
-        self.ground.get_or_init(|| Ground::new(self.scene, self.solids))
     }
 
     fn room_of(&self, p: Vec3) -> Option<&Room> {
@@ -555,7 +558,8 @@ impl<'a> Pilot<'a> {
             // A post right before the lens is no pleasure.
             let near = line.iter().skip(4).filter(|q| self.solids.touching(**q, 0.9)).count() as f64 / line.len() as f64;
             let v = v * 1.2 - near * 1.5;
-            if let Some((look, end)) = self.look_back(g, &line, azimuth, tilt)
+            let least = best.as_ref().map_or(f64::NEG_INFINITY, |b| b.0 - v);
+            if let Some((look, end)) = self.look_back(g, &line, azimuth, tilt, least)
                 && best.as_ref().is_none_or(|b| v + look > b.0)
             {
                 best = Some((v + look, line, end));
@@ -631,25 +635,30 @@ impl<'a> Pilot<'a> {
         (inside / all + 0.6 * free / all + 0.5 * large - 0.5, look, tilt)
     }
 
-    /// Which way to turn on the way out to look back at the end, and how much is seen meanwhile.
-    fn look_back(&self, g: &Gate, line: &[Vec3], to: f64, tilt: f64) -> Option<(f64, End)> {
+    /// Which way to turn on the way out to look back at the end, and how much is seen meanwhile, if that can be more
+    /// than `least`.
+    fn look_back(&self, g: &Gate, line: &[Vec3], to: f64, tilt: f64, least: f64) -> Option<(f64, End)> {
         const EVERY: f64 = 0.5;
         let first = azimuth(g.outward.to3(0.0));
         let track = Track::new(line);
-        [1.0, -1.0]
-            .into_iter()
-            .filter_map(|side| {
-                let by = ((to - first) * side).rem_euclid(std::f64::consts::TAU);
-                if by > 4.2 {
-                    return None;
-                }
-                let n = ((by * 1.2 / TURN + 0.6).max(track.long() / 3.2) / EVERY).ceil().clamp(4.0, 60.0);
-                let places: Vec<Vec3> = (0..=n as usize).map(|i| track.at(track.long() * i as f64 / n)).collect();
-                let t = self.worth.turning(&places, EVERY, (first, by * side), self.wide, TURN);
-                // A long turn is a slow end.
-                Some((t.value - n * EVERY * 0.03, End::Back { azimuth: to, tilt, side }))
-            })
-            .max_by(|a, b| a.0.total_cmp(&b.0))
+        let mut best: Option<(f64, End)> = None;
+        for side in [1.0, -1.0] {
+            let by = ((to - first) * side).rem_euclid(std::f64::consts::TAU);
+            if by > 4.2 {
+                continue;
+            }
+            let n = ((by * 1.2 / TURN + 0.6).max(track.long() / 3.2) / EVERY).ceil().clamp(4.0, 60.0);
+            let places: Vec<Vec3> = (0..=n as usize).map(|i| track.at(track.long() * i as f64 / n)).collect();
+            // A long turn is a slow end.
+            let slow = n * EVERY * 0.03;
+            let least = best.map_or(least, |b| b.0.max(least));
+            if let Some(t) = self.worth.turning(&places, EVERY, (first, by * side), self.wide, TURN, least + slow)
+                && best.is_none_or(|b| t.value - slow >= b.0)
+            {
+                best = Some((t.value - slow, End::Back { azimuth: to, tilt, side }));
+            }
+        }
+        best
     }
 
     /// From one place inside to another.
@@ -662,7 +671,7 @@ impl<'a> Pilot<'a> {
             return Some(l);
         }
         // Up or down the stairs, or over a floor that is no room: on foot.
-        let l = self.ground().walk(a, b)?;
+        let l = self.ground.walk(a, b)?;
         Some(l.into_iter().map(|p| p + Vec3::Z * (self.low - EYE_HEIGHT)).collect())
     }
 
@@ -862,11 +871,7 @@ fn planned(p: &mut Pilot, o: &Flight) -> Result<Plan, String> {
                     let front = door + out * 2.0;
                     let d = (v - front).len();
                     let own = bezier([v, v + (front - v) * 0.4, front + out * (d * 0.3), front]);
-                    if p.clear_line(&own, 0.3) {
-                        own
-                    } else {
-                        p.ground().between(v, front).ok_or("There is no free way from there to the way in.")?.1
-                    }
+                    if p.clear_line(&own, 0.3) { own } else { p.ground.between(v, front).ok_or("There is no free way from there to the way in.")?.1 }
                 }
                 _ => p.approach(&g).ok_or("There is no free way to the way in from outside.")?,
             };
@@ -921,10 +926,10 @@ fn planned(p: &mut Pilot, o: &Flight) -> Result<Plan, String> {
                     let line = if p.clear_line(&own, 0.3) {
                         own
                     } else {
-                        p.ground().between(begin, v).ok_or("There is no free way from the way out to `to`.")?.1
+                        p.ground.between(begin, v).ok_or("There is no free way from the way out to `to`.")?.1
                     };
                     let (seen, azimuth, tilt) = p.seen_from(v, &p.back_of(&g));
-                    let end = if p.style == Style::Drone && seen > 0.0 { p.look_back(&g, &line, azimuth, tilt) } else { None };
+                    let end = if p.style == Style::Drone && seen > 0.0 { p.look_back(&g, &line, azimuth, tilt, f64::NEG_INFINITY) } else { None };
                     (line, end.map_or(End::On, |e| e.1))
                 }
                 _ => p.departure(&g).ok_or("There is no room outside the way out.")?,
@@ -1020,7 +1025,8 @@ impl Turning {
         let n = ((left as f64 * dt / 0.4).round() as usize).clamp(1, 60);
         let every = left as f64 / n as f64;
         let places: Vec<Vec3> = (0..=n).filter_map(|k| at.get(i + (k as f64 * every).round() as usize)).copied().collect();
-        Turning { from, by, every, turned: p.worth.turning(&places, every * dt, (from, by), p.wide, TURN * 0.9) }
+        let turned = p.worth.turning(&places, every * dt, (from, by), p.wide, TURN * 0.9, f64::NEG_INFINITY).unwrap_or_default();
+        Turning { from, by, every, turned }
     }
 
     /// Azimuth and how far down, `i` steps after its begin.

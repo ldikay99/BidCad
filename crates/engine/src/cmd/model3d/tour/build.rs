@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::guide::{self, Guide, guide};
 use super::super::{in_model_space, per_metre};
-use super::{Model, NAME, Tour, flight, in_units, keep_planned, keys, num, opens, range, report, round, which};
+use super::{Model, NAME, Tour, flight, in_units, keep_planned, keys, num, opens, range, report_on, round, which};
 use crate::cmd::{CommandSpec, bad, refused};
 use crate::{Result, Session};
 
@@ -133,18 +133,17 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let way = flight::asked(CMD, s, &super::super::with(p, "seconds", Value::Null), &rooms)?;
     let open = opens(CMD, p)?;
     let given = keys::read_tracks(CMD, s, p, &[])?;
-    let model = Model::new(s, None)?;
+    let mut model = Model::new(s, None)?;
     let nothing = || refused(CMD, "There is nothing to build: make 3D objects first.");
     let around = motion::building(&model.scene).ok_or_else(nothing)?;
     let storeys = Assembly::new(&model.scene).storeys();
-    drop(model);
 
     let mut flown = None;
     let mut after = asked.unwrap_or(After::Flight);
     if after == After::Flight {
         let built = built_in(seconds, storeys, after);
         let o = motion::Flight { seconds: seconds - built + UNDER_WAY, ..way.clone() };
-        match flight::fly(CMD, s, &rooms, &o, open, true) {
+        match flight::fly(CMD, s, &mut model, &rooms, &o, (open, true)) {
             Ok(f) => flown = Some(f),
             // Nobody asked for a flight: around it then.
             Err(_) if asked.is_none() => after = After::Orbit,
@@ -152,7 +151,6 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     let built = built_in(seconds, storeys, after);
-    let model = Model::new(s, None)?;
     let orbit = |seconds: f64| {
         let o = Orbit { around, lens: way.lens.unwrap_or(LENS), seconds, radius: None, height: None, from: FRONT, clockwise: false };
         motion::orbit(&o, &model.solids).0
@@ -174,7 +172,6 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         stops.extend(motion::goes_on(&next, from));
     }
-    drop(model);
 
     let set = &s.doc()?.scene3d;
     let sun = set.sun.then(|| (set.sun_altitude.to_degrees(), set.sun_azimuth.to_degrees()));
@@ -219,7 +216,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         None if after == After::Orbit => text += ", then the camera goes around it.",
         None => text += ".",
     }
-    let mut r = report(CMD, s, p, &t, text)?;
+    let mut r = report_on(CMD, s, p, &t, text, Some(&model))?;
     r.insert("after".into(), json!(after.name()));
     r.insert("built".into(), json!([round(BUILD.0 * built), round(BUILD.1 * built)]));
     r.insert("storeys".into(), json!(storeys));
