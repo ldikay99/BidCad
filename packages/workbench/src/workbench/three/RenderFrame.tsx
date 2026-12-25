@@ -52,24 +52,22 @@ export default function RenderFrame({ shown }: { shown: boolean }) {
       style={box}
     >
       {shown && current ? (
-        <>
-          <div
-            data-testid="render-frame"
-            style={{ aspectRatio: `${width} / ${height}` }}
-            className={`absolute shadow-[0_0_0_100vmax_var(--bc-overlay)] outline outline-1 -outline-offset-1 outline-accent ${
-              taller ? "inset-y-0 left-1/2 -translate-x-1/2" : "inset-x-0 top-1/2 -translate-y-1/2"
-            }`}
-          >
-            {thirds ? (
-              <>
-                <span data-third className={`${line} inset-y-0 left-1/3 w-px`} />
-                <span data-third className={`${line} inset-y-0 left-2/3 w-px`} />
-                <span data-third className={`${line} inset-x-0 top-1/3 h-px`} />
-                <span data-third className={`${line} inset-x-0 top-2/3 h-px`} />
-              </>
-            ) : null}
-          </div>
-        </>
+        <div
+          data-testid="render-frame"
+          style={{ aspectRatio: `${width} / ${height}` }}
+          className={`absolute shadow-[0_0_0_100vmax_var(--bc-overlay)] outline outline-1 -outline-offset-1 outline-accent ${
+            taller ? "inset-y-0 left-1/2 -translate-x-1/2" : "inset-x-0 top-1/2 -translate-y-1/2"
+          }`}
+        >
+          {thirds ? (
+            <>
+              <span data-third className={`${line} inset-y-0 left-1/3 w-px`} />
+              <span data-third className={`${line} inset-y-0 left-2/3 w-px`} />
+              <span data-third className={`${line} inset-x-0 top-1/3 h-px`} />
+              <span data-third className={`${line} inset-x-0 top-2/3 h-px`} />
+            </>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
