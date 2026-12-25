@@ -14,6 +14,8 @@ begin
     'memberships', 'seats', 'invites', 'subscriptions', 'payment_orders', 'accepted_texts', 'payment_reminders',
     'drawings', 'drawing_leases', 'drawing_ops', 'drawing_history', 'drawing_versions', 'version_files', 'uploads', 'blobs',
     'audit_log',
+    -- The workspaces themselves.
+    'tenants',
     -- Not of a workspace, but the role for content touches them: there it sees only the account that asks.
     'action_keys', 'new_browser_opens'] loop
     execute format('alter table %I enable row level security', t);
@@ -23,10 +25,16 @@ end
 $$;
 
 -- ---------------------------------------------------------------- drawings
-grant select on drawings, drawing_ops, drawing_history, drawing_versions, version_files, blobs, drawing_rights to bidcad_app;
-grant insert (id, tenant_id, name, holder_id, created_by), update (name, deleted_at) on drawings to bidcad_app;
--- Without the hashes of pen and ticket.
-grant select (tenant_id, drawing_id, account_id, session_id, tab, state, closes_at, created_at) on drawing_leases to bidcad_app;
+grant select on drawings, drawing_history, version_files, blobs, drawing_rights to bidcad_app;
+-- The number of a drawing is drawn here and never brought along. The bin is bin_drawing().
+grant insert (tenant_id, name, holder_id, created_by), update (name) on drawings to bidcad_app;
+-- Without `session_id`: the number of a session is nobody else's business.
+grant select (tenant_id, drawing_id, seq, step, kind, times, format, before, after, command, label, author, ai, journal, position, body,
+              made_at, created_at) on drawing_ops to bidcad_app;
+grant select (id, tenant_id, drawing_id, at_seq, at_step, kind, rank, format, blob_id, drawing_digest, checked_at, author, ai, owner_only,
+              removed_at, created_at) on drawing_versions to bidcad_app;
+-- Without the hashes of pen and ticket. The policy shows uploads of the own session only.
+grant select (tenant_id, drawing_id, account_id, tab, state, closes_at, created_at) on drawing_leases to bidcad_app;
 grant select (id, tenant_id, drawing_id, account_id, session_id, holder_id, at_seq, named, finish_by, state, late, created_at)
   on uploads to bidcad_app;
 
@@ -94,16 +102,20 @@ create policy add on audit_log for insert to bidcad_app with check (
   tenant_id = (select tenant()) and actor = (select account()) and kind = 'drawings'
   and exists (select 1 from drawings d where d.tenant_id = audit_log.tenant_id and d.id = audit_log.drawing_id));
 create policy add_any on audit_log for insert to bidcad_auth
-  with check (tenant_id = (select tenant()) and kind <> 'support');
+  with check (tenant_id = (select here()) and kind <> 'support' and actor is not distinct from (select account()));
 
 -- ---------------------------------------------------------------- once, and what a new browser opened
 grant select, insert, update (answer) on action_keys to bidcad_app;
 grant select, insert, update (answer), delete on action_keys to bidcad_auth;
 create policy own on action_keys for all to bidcad_app
   using (actor = (select account())::text) with check (actor = (select account())::text);
--- Without an account (a message of the payment provider, signing up, the job that clears old keys) all of them.
+-- Without a person (a message of the payment provider, signing up) the actor is a word and never the number of an account.
 create policy own_or_none on action_keys for all to bidcad_auth
-  using (actor = coalesce((select account())::text, actor)) with check (actor = coalesce((select account())::text, actor));
+  using (actor = (select account())::text or ((select account()) is null and actor !~ '^[0-9a-f]{8}-'))
+  with check (actor = (select account())::text or ((select account()) is null and actor !~ '^[0-9a-f]{8}-'));
+-- The job that clears old keys.
+create policy old_look on action_keys for select to bidcad_auth using (expires_at < now());
+create policy old_remove on action_keys for delete to bidcad_auth using (expires_at < now());
 
 grant select, insert (account_id, drawing_id) on new_browser_opens to bidcad_app;
 create policy own on new_browser_opens for select to bidcad_app using (account_id = (select account()));
@@ -123,6 +135,8 @@ grant select,
   on sessions to bidcad_auth;
 
 -- ---------------------------------------------------------------- companies and payments
+-- Everything of a workspace asks for here(), money and names for owned() (0005): a workspace that somebody only names
+-- shows nothing. What a person of the workspace may do with the rows of others is in the guards of 0007.
 grant select, insert (id, kind, name), update (name) on tenants to bidcad_auth;
 grant select, insert, update (role, ended_at) on memberships to bidcad_auth;
 grant select, insert, update, delete on seats to bidcad_auth;
@@ -130,53 +144,63 @@ grant select, insert, update (accepted_at, void_at) on invites to bidcad_auth;
 grant select, insert, update on subscriptions, payment_orders to bidcad_auth;
 grant select on drawing_rights to bidcad_auth;
 
--- Rows of the workspace or of the account of this transaction may be read, only rows of the workspace changed.
+-- Whoever founds a workspace draws its number, sets it for the transaction, and does not belong to it yet.
+create policy look on tenants for select to bidcad_auth using (
+  id = (select here())
+  or exists (select 1 from memberships m where m.tenant_id = tenants.id and m.account_id = (select account()) and m.ended_at is null));
+create policy make on tenants for insert to bidcad_auth with check (id = (select tenant()));
+create policy change on tenants for update to bidcad_auth using (id = (select owned())) with check (id = (select owned()));
+
+-- Rows of the workspace or of the person may be read, only rows of the workspace changed.
 create policy look on memberships for select to bidcad_auth
-  using (tenant_id = (select tenant()) or account_id = (select account()));
+  using (tenant_id = (select here()) or account_id = (select account()));
+-- Joining and founding: the guard asks for an invitation, or for an empty workspace.
 create policy make on memberships for insert to bidcad_auth with check (tenant_id = (select tenant()));
 create policy change on memberships for update to bidcad_auth
-  using (tenant_id = (select tenant())) with check (tenant_id = (select tenant()));
+  using (tenant_id = (select here())) with check (tenant_id = (select tenant()));
 
 create policy look on seats for select to bidcad_auth
-  using (tenant_id = (select tenant()) or account_id = (select account()));
-create policy make on seats for insert to bidcad_auth with check (tenant_id = (select tenant()));
+  using (tenant_id = (select here()) or account_id = (select account()));
+create policy make on seats for insert to bidcad_auth with check (tenant_id = (select here()));
 create policy change on seats for update to bidcad_auth
-  using (tenant_id = (select tenant())) with check (tenant_id = (select tenant()));
-create policy remove on seats for delete to bidcad_auth using (tenant_id = (select tenant()));
+  using (tenant_id = (select here())) with check (tenant_id = (select here()));
+create policy remove on seats for delete to bidcad_auth using (tenant_id = (select here()));
 
 -- An invitation belongs to the address it was written to.
 create policy look on invites for select to bidcad_auth using (
-  tenant_id = (select tenant())
+  tenant_id = (select here())
   or lower(mail) = (select lower(a.mail) from accounts a where a.id = (select account()) and a.mail_confirmed_at is not null));
-create policy make on invites for insert to bidcad_auth with check (tenant_id = (select tenant()));
+create policy make on invites for insert to bidcad_auth with check (tenant_id = (select here()));
 create policy change on invites for update to bidcad_auth
-  using (tenant_id = (select tenant())) with check (tenant_id = (select tenant()));
+  using (tenant_id = (select here())) with check (tenant_id = (select here()));
 
 create policy look on subscriptions for select to bidcad_auth using (
-  tenant_id = (select tenant())
+  tenant_id = (select here())
   or exists (select 1 from memberships m where m.tenant_id = subscriptions.tenant_id
                and m.account_id = (select account()) and m.ended_at is null));
-create policy make on subscriptions for insert to bidcad_auth with check (tenant_id = (select tenant()));
+create policy make on subscriptions for insert to bidcad_auth with check (tenant_id = (select owned()));
 create policy change on subscriptions for update to bidcad_auth
-  using (tenant_id = (select tenant())) with check (tenant_id = (select tenant()));
+  using (tenant_id = (select owned())) with check (tenant_id = (select owned()));
 
-create policy look on payment_orders for select to bidcad_auth using (tenant_id = (select tenant()));
-create policy make on payment_orders for insert to bidcad_auth with check (tenant_id = (select tenant()));
+create policy look on payment_orders for select to bidcad_auth using (tenant_id = (select owned()));
+create policy make on payment_orders for insert to bidcad_auth with check (tenant_id = (select owned()));
 create policy change on payment_orders for update to bidcad_auth
-  using (tenant_id = (select tenant())) with check (tenant_id = (select tenant()));
+  using (tenant_id = (select owned())) with check (tenant_id = (select owned()));
 
--- What was agreed to: written in the name of the person who asks, never changed, never removed.
-grant select, insert on accepted_texts to bidcad_auth;
+-- What was agreed to: written in the name of the person who asks, never changed, never removed. The time is ours.
+grant select, insert (account_id, tenant_id, order_id, text, version, locale) on accepted_texts to bidcad_auth;
 create policy look on accepted_texts for select to bidcad_auth
-  using (tenant_id = (select tenant()) or account_id = (select account()));
+  using (tenant_id = (select owned()) or account_id = (select account()));
 create policy make on accepted_texts for insert to bidcad_auth
-  with check (account_id = (select account()) and (tenant_id is null or tenant_id = (select tenant())));
+  with check (account_id = (select account()) and (tenant_id is null or tenant_id = (select here())));
 
-grant select, insert, update (mail_id, sent_at) on payment_reminders to bidcad_auth;
-create policy look on payment_reminders for select to bidcad_auth using (tenant_id = (select tenant()));
-create policy make on payment_reminders for insert to bidcad_auth with check (tenant_id = (select tenant()));
+-- A reminder that went out is a proof: from then on nobody changes it.
+grant select, insert (tenant_id, period_end, kind, days_before, account_id, mail_id), update (mail_id, sent_at)
+  on payment_reminders to bidcad_auth;
+create policy look on payment_reminders for select to bidcad_auth using (tenant_id = (select owned()));
+create policy make on payment_reminders for insert to bidcad_auth with check (tenant_id = (select owned()));
 create policy change on payment_reminders for update to bidcad_auth
-  using (tenant_id = (select tenant())) with check (tenant_id = (select tenant()));
+  using (tenant_id = (select owned()) and sent_at is null) with check (tenant_id = (select owned()));
 
 -- ---------------------------------------------------------------- the copy before a change of the structure
 grant select on all tables in schema bidcad to bidcad_backup;

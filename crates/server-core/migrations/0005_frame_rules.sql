@@ -5,12 +5,19 @@ grant usage on schema bidcad to bidcad_app, bidcad_auth, bidcad_rules, bidcad_ba
 grant select on memberships, subscriptions, seats, drawing_rights to bidcad_rules;
 -- Only for `for share`: PostgreSQL asks for the right to update a column before it locks a row. No function changes it.
 grant update (created_at) on memberships, subscriptions, seats to bidcad_rules;
-grant select, update on sessions, ai_connections, oauth_requests to bidcad_rules;
+-- Of these only the columns that are used below and in 0007.
+grant select (id, account_id, ended_at), update (ended_at, end_reason) on sessions to bidcad_rules;
+grant select (active_session), update (active_session) on ai_connections to bidcad_rules;
+grant select (session_id, used_at, expires_at), update (expires_at) on oauth_requests to bidcad_rules;
+grant select (id, mail, mail_confirmed_at) on accounts to bidcad_rules;
+grant select (hash, tenant_id, seat_id, mail, role, invited_by, expires_at, accepted_at, void_at, created_at), update (accepted_at)
+  on invites to bidcad_rules;
+grant select (id, tenant_id, state) on payment_orders to bidcad_rules;
 grant select, insert, update, delete
   on drawings, drawing_leases, drawing_ops, drawing_history, drawing_versions, version_files, uploads, blobs, storage_growth
   to bidcad_rules;
 grant select, insert on audit_log to bidcad_rules;
-grant select, update on tenants to bidcad_rules;
+grant select (id, storage_used), update (storage_used) on tenants to bidcad_rules;
 grant create on schema bidcad to bidcad_rules;
 set local role bidcad_rules;
 
@@ -37,6 +44,23 @@ as $$
        and r.seat = exists (select 1 from seats p where p.tenant_id = m.tenant_id and p.account_id = m.account_id)
      where m.tenant_id = tenant() and m.account_id = account() and m.ended_at is null
        and (rel = 'holder' or m.role = 'owner'))
+$$;
+
+-- For the role for accounts, companies and payments: the workspace of this transaction, but only if the person who asks
+-- belongs to it. Naming a workspace is not enough. Without a person (a message of the payment provider, a job) it counts
+-- as it is. Whoever joins or founds one belongs to it from the statement after that.
+create function here() returns uuid
+  language sql stable security definer set search_path = bidcad, pg_temp
+as $$
+  select tenant() where account() is null
+    or exists (select 1 from memberships where tenant_id = tenant() and account_id = account() and ended_at is null)
+$$;
+-- The same for what only the owner may touch: money, and the name of the company.
+create function owned() returns uuid
+  language sql stable security definer set search_path = bidcad, pg_temp
+as $$
+  select tenant() where account() is null
+    or exists (select 1 from memberships where tenant_id = tenant() and account_id = account() and ended_at is null and role = 'owner')
 $$;
 
 -- The role of the person who asks, for the policy of the log. Nothing else may depend on it: rights are in `may`.
@@ -102,14 +126,37 @@ begin
 end
 $$;
 
-create function holder_changed() returns trigger
+-- Another holder has 5 seconds, a drawing in the bin takes nothing more. This is the net below: whoever does either calls
+-- close_pens first, or it has the drawing and waits for a pen whose record waits for the drawing.
+create function drawing_changed() returns trigger
   language plpgsql security definer set search_path = bidcad, pg_temp
 as $$
 begin
-  if new.holder_id is distinct from old.holder_id then
+  if new.deleted_at is not null and old.deleted_at is null then
+    perform close_pens(old.tenant_id, null, old.id, interval '0');
+  elsif new.holder_id is distinct from old.holder_id then
     perform close_pens(old.tenant_id, null, old.id, interval '5 seconds');
   end if;
   return null;
+end
+$$;
+
+-- Puts a drawing in the bin or takes it out again. The server cannot write that column: the pen has to go first.
+create function bin_drawing(of_drawing uuid, away boolean) returns boolean
+  language plpgsql security definer set search_path = bidcad, pg_temp
+as $$
+declare
+  mine constant boolean := may('edit', 'holder');
+  everything constant boolean := may('edit', 'owner');
+begin
+  perform 1 from drawings where tenant_id = tenant() and id = of_drawing and removed_at is null
+    and ((mine and holder_id = account()) or everything);
+  if not found then return false; end if;
+  if away then perform close_pens(tenant(), null, of_drawing, interval '0'); end if;
+  -- Asked again: the holder may have changed while this waited for the pen.
+  update drawings set deleted_at = case when away then coalesce(deleted_at, now()) end
+    where tenant_id = tenant() and id = of_drawing and removed_at is null and ((mine and holder_id = account()) or everything);
+  return found;
 end
 $$;
 
@@ -149,14 +196,16 @@ $$;
 
 -- ---------------------------------------------------------------- who may call what
 
-revoke all on function tenant(), account(), session(), may(text, text), my_role(),
-  close_pens(uuid, uuid, uuid, interval), seat_changed(), membership_changed(), subscription_changed(), holder_changed(),
+revoke all on function tenant(), account(), session(), may(text, text), here(), owned(), my_role(),
+  close_pens(uuid, uuid, uuid, interval), seat_changed(), membership_changed(), subscription_changed(), drawing_changed(),
+  bin_drawing(uuid, boolean),
   end_session(uuid, text) from public;
 grant execute on function tenant(), account(), session() to bidcad_app, bidcad_auth;
-grant execute on function may(text, text), my_role() to bidcad_app;
+grant execute on function may(text, text), my_role(), bin_drawing(uuid, boolean) to bidcad_app;
+grant execute on function here(), owned() to bidcad_auth;
 grant execute on function end_session(uuid, text) to bidcad_auth;
 -- Only to make the triggers below. A function that returns a trigger cannot be called by hand.
-grant execute on function seat_changed(), membership_changed(), subscription_changed(), holder_changed() to bidcad_owner;
+grant execute on function seat_changed(), membership_changed(), subscription_changed(), drawing_changed() to bidcad_owner;
 
 reset role;
 revoke create on schema bidcad from bidcad_rules;
@@ -164,4 +213,4 @@ revoke create on schema bidcad from bidcad_rules;
 create trigger seat_closes_pen after update or delete on seats for each row execute function seat_changed();
 create trigger membership_closes_pen after update or delete on memberships for each row execute function membership_changed();
 create trigger payment_closes_pen after update or delete on subscriptions for each row execute function subscription_changed();
-create trigger holder_closes_pen after update of holder_id on drawings for each row execute function holder_changed();
+create trigger drawing_closes_pen after update of holder_id, deleted_at on drawings for each row execute function drawing_changed();

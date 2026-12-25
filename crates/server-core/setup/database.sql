@@ -9,6 +9,9 @@ end
 $$;
 revoke all on schema public from public;
 create schema if not exists bidcad authorization bidcad_owner;
+-- Lets a constraint refuse two overlapping periods of one workspace. Nobody else uses anything of it.
+create schema if not exists ext;
+create extension if not exists btree_gist with schema ext;
 
 -- PostgreSQL lets everybody call a new function. Not here: a forgotten revoke must not open one.
 alter default privileges for role bidcad_owner, bidcad_rules revoke execute on functions from public;

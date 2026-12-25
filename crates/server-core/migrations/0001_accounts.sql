@@ -5,7 +5,7 @@ create table accounts (
   id                uuid primary key default gen_random_uuid(),
   mail              text not null check (length(mail) between 3 and 254),
   mail_confirmed_at timestamptz,
-  password_hash     text not null,
+  password_hash     text not null check (starts_with(password_hash, '$argon2id$')),
   name              text not null check (length(name) between 1 and 200),
   locale            text not null default 'en' check (length(locale) between 2 and 35),
   -- Asked when signing up, also from people a company invites: which law applies, and how many people of a state a leak
@@ -54,15 +54,19 @@ create table mail_outbox (
   attempts    integer not null default 0 check (attempts >= 0),
   next_at     timestamptz not null default now(),
   sent_at     timestamptz,
+  -- It could not be delivered and is not tried again.
+  given_up_at timestamptz,
   created_at  timestamptz not null default now(),
-  -- A mail that waits carries its link. Once it is sent, nothing of it may stay.
-  constraint sent_mail_keeps_no_link check (sent_at is null or fields = '{}')
+  constraint sent_or_given_up check (sent_at is null or given_up_at is null),
+  -- A mail that waits carries its link. Once it is over, nothing of it may stay.
+  constraint mail_that_is_over_keeps_no_link check ((sent_at is null and given_up_at is null) or fields = '{}')
 );
-create index mail_outbox_waiting on mail_outbox (next_at) where sent_at is null;
+create index mail_outbox_waiting on mail_outbox (next_at) where sent_at is null and given_up_at is null;
 
--- The subject says what is counted: an account, an address nobody has, a network, and over which time.
+-- What is counted: an account, an address nobody has, a network, each over some time. Only as an HMAC with a secret of
+-- the server, so that a copy of this table names neither people nor networks.
 create table guess_counters (
-  subject       text not null check (length(subject) between 1 and 200),
+  subject       bytea not null check (octet_length(subject) = 32),
   window_start  timestamptz not null,
   failures      integer not null default 0 check (failures >= 0),
   created_at    timestamptz not null default now(),
