@@ -87,7 +87,7 @@ pub(crate) fn tag(r: &RawTag) -> Tag {
 }
 
 /// A handle value we believe: hexadecimal, not null, not absurdly large.
-fn handle(s: &str) -> Option<Handle> {
+pub(crate) fn handle(s: &str) -> Option<Handle> {
     Handle::parse_hex(s).filter(|h| h.0 != 0 && h.0 <= MAX_HANDLE)
 }
 

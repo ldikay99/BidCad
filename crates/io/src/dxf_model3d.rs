@@ -101,7 +101,7 @@ const MAX_MATERIALS: usize = 100_000;
 
 /// The definition as JSON; `None` for one that could not be read back.
 fn to_json(m: &Model3d) -> Option<String> {
-    usable(m).then(|| serde_json::to_string(m).ok()).flatten().map(|t| without_zeros(&t))
+    is_sound_model(m).then(|| serde_json::to_string(m).ok()).flatten().map(|t| without_zeros(&t))
 }
 
 /// The points of outlines without the widths and bulges that are 0: reading them gives 0 for what is
@@ -150,7 +150,7 @@ fn depth(s: &Shape3d, at: usize) -> usize {
 
 /// Whether a definition is safe to hand to the rest of BidCad: numbers finite, placement in
 /// range, nesting bounded, meshes consistent.
-fn usable(m: &Model3d) -> bool {
+pub fn is_sound_model(m: &Model3d) -> bool {
     fn shape(s: &Shape3d) -> bool {
         match s {
             Shape3d::Mesh { mesh } => mesh_is_sound(mesh),
@@ -400,7 +400,7 @@ pub(crate) fn definition(tags: &[Tag], stored: &Stored) -> Definition {
             } else {
                 moved(&m.placement, x)
             };
-            if usable(&m) { Definition::Read(Box::new(m)) } else { Definition::Damaged }
+            if is_sound_model(&m) { Definition::Read(Box::new(m)) } else { Definition::Damaged }
         }
         Some(None) => Definition::Damaged,
     }
@@ -1059,7 +1059,7 @@ pub(crate) fn from_triangles(points: &[Vec3], triangles: Vec<[u32; 3]>) -> Optio
     let mut placement = Mat4::IDENTITY;
     (placement.m[0][3], placement.m[1][3], placement.m[2][3]) = (lo.x, lo.y, lo.z);
     let m = Model3d { placement, ..Model3d::new("", Category3d::Generic, Shape3d::Mesh { mesh: std::sync::Arc::new(mesh) }) };
-    usable(&m).then_some(m)
+    is_sound_model(&m).then_some(m)
 }
 
 /// Triangles of faces given as corner lists; faces that name missing corners are left out.

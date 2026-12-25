@@ -209,3 +209,17 @@ fn unreadable_files_have_stable_codes_and_plain_messages() {
     // Writing errors carry no read code.
     assert!(bidcad_io::write(&bidcad_doc::Drawing::new_metric(), "x.weird").unwrap_err().read_code().is_none());
 }
+
+/// A handle no program gives out would leave no room for the next ones, and could not be kept in the
+/// history of the drawing: the object gets a new one.
+#[test]
+fn handles_beyond_any_real_one_are_given_anew() {
+    let line = |h: &'static str| ["0", "LINE", "5", h, "8", "0", "10", "0", "20", "0", "11", "1", "21", "1"];
+    let (a, b, c) = (line("FFFFFFFFFFFFFFFF"), line("0"), line("2F"));
+    let d = read(&dxf(&[&a, &b, &c]), "handles.dxf").unwrap();
+    let mut handles: Vec<u64> = d.model.iter().map(|e| e.handle.0).collect();
+    assert!(handles.contains(&0x2F) && handles.iter().all(|h| *h > 0 && *h < d.handseed) && d.handseed < 1 << 48);
+    handles.sort_unstable();
+    handles.dedup();
+    assert_eq!(handles.len(), 3);
+}

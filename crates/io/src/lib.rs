@@ -35,7 +35,7 @@ use bidcad_geom::Bounds2;
 /// Plot style table files (`.ctb` / `.stb`, compressed or as text, and BidCad's own JSON).
 pub use bidcad_doc::plotstyle_file;
 pub use bidcad_dxf::Version;
-pub use dxf_model3d::{MeshDetail, MeshOf};
+pub use dxf_model3d::{MeshDetail, MeshOf, is_sound_model};
 pub use dxf_read::entity_from_groups;
 pub use dxf_write::entity_groups;
 pub use pdf::{PdfOptions, pdf, plot};
