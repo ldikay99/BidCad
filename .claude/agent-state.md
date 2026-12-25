@@ -6,28 +6,29 @@ transcript); if the id no longer resolves, dispatch a new agent of the same type
 pointing it at the existing worktree/branch below so it continues from the committed and uncommitted work there
 instead of starting over.
 
-Last update: 2026-12-24 05:49 -05 · RUNNING again on the owner's word (05:47): all eleven agents of the table below answered and go on, common note `~/.cache/bidcad/work/RESUMED.md`. Join worktree on branch join13. The owner's BidCad (engine 18): `systemctl --user start bidcad`. The full gate has not run on any commit of Phase 11.
+Last update: 2026-12-25 11:05 -05 · RUNNING. Engine 25 is in main, on GitHub and in the owner's BidCad.
 
 GO ON FROM HERE:
-1. `git status && git log --oneline -3`, then `TAREAS.md` Phase 11.
-2. Start the owner's BidCad: `pnpm --filter web dev --host 127.0.0.1 --port 47310 --strictPort`.
-3. Heavy turns: `~/.cache/bidcad/bin/heavy COMMAND`; when the owner is at home hold turns 3 and 4 with `flock ~/.cache/bidcad/slots/N.lock sleep 43200`. Compile cache: `SCCACHE_DIR=$HOME/.cache/bidcad/sccache sccache --start-server`.
-4. Every agent: SendMessage to the id; if it no longer answers, a new one of the same type with its brief `~/.cache/bidcad/work/<task>.md` and its notes `~/.cache/bidcad/work/<task>/RESUME.md`.
-5. Order: P11.29 (realistic videos) and P11.46b (window for PDF) first, then P11.33, P11.43, P11.34, P11.44, P11.31, P11.28 (f0 is ready), P11.46a, P11.46c, P11.35. Then engine 19 in the worktree `join`, then P11.38, P11.40, P11.45, P11.41 (final suite, orchestrator).
+1. `git status && git log --oneline -5`, then `REGLAS.md` (last rules first), `TAREAS.md` phases 11 and 15, top of `BITACORA.md`.
+2. The owner's BidCad: `systemctl --user start bidcad` (http://127.0.0.1:47310); it serves `main` and the modules in `packages/engine-client/wasm/` (git-ignored, copied from the join worktree at each delivery). It does not start by itself after a restart of the machine.
+3. Heavy turns: `~/.cache/bidcad/bin/heavy COMMAND`, the same as `scripts/heavy.sh`. Compile cache: `SCCACHE_DIR=$HOME/.cache/bidcad/sccache sccache --start-server`.
+4. Every agent: SendMessage to the id; if it no longer answers, a new one of the same type and model with the task line of `TAREAS.md`, the branch below and `.claude/orchestrator/common-brief.md`.
+5. Tools of the orchestrator: `.claude/orchestrator/` (copies of `~/.cache/bidcad/work/orchestrator/tools/`): `e20.sh MODULES` builds the modules, `w20.sh` the page, `j25.sh` affected Rust tests, `b24.sh 1|2` browser tests, `c25.sh` strict policy, types and format, `live25.sh` the owner's running program, `alive.sh` who works, `watch.sh` who hangs.
+6. Joining happens in the worktree `.claude/worktrees/join`; then `git merge --ff-only` in main, modules copied, secrets looked for, push, logbook.
+
+Order of work: web and MCP before everything else (R-100). P15.2b is corrected, attacked once more by somebody who has not seen it, joined; then P15.5e the same way; then P15.3, P15.4, P15.5b, P15.8, P15.9, P15.10, P15.11. DWG (P15.14) goes out with an engine of its own. At the end P11.41, the complete final suite, by the orchestrator in the join worktree.
 
 | Agent id | Type (model) | Task | Branch and commit | State |
 |---|---|---|---|---|
-| aea12d43fa0317543 | gpu-renderer-engineer (opus) | P11.29 | worktree-agent-aea12d43fa0317543 24be90f | written, last checks not run |
-| a2f4c39a9fd13ef7e | frontend-engineer (sonnet) | P11.46b | worktree-agent-a2f4c39a9fd13ef7e e70e8db | joined with the reader, browser proof not run |
-| a69f9852128bddc2d | cad-interaction-engineer (opus) | P11.33 | worktree-agent-a69f9852128bddc2d c557168 | standing still at a wall, tests not run |
-| a3cfa951f42886cb1 | cad-geometry-engineer (opus) | P11.43 | agent/P11.43-wait b0d008a | toilet, curtain, prompt: not compiled; opens.spec never green |
-| a4cda43f898447320 | gpu-renderer-engineer (opus) | P11.34 | agent/P11.34-looks2 5ae255c | three looks, not tested |
-| a9eeee14f4ce748fa | mcp-engineer (sonnet) | P11.44 | worktree-agent-a9eeee14f4ce748fa 86b3ee2; agent/P11.44-sheet f17aa53 | not tested |
-| a5e096800b24c49ee | cad-interaction-engineer (opus) | P11.31 | agent/P11.31-wait 872dc01 | not tested; one Delete without effect, cause unknown |
-| a9e4541ceb98f7576 | cad-geometry-engineer (opus) | P11.28 | p1128-f0 636bc0f to p1128-f5 228d393 | f0 ready; cost of f1 not measured; f5 never compiled |
-| ade70a061ccc51590 | file-formats-engineer (opus) | P11.46a | agent/P11.46a 8b760e3 | conversion proven (088262e); hostile files not finished |
-| ad5eb09b44169cbeb | cad-geometry-engineer (opus) | P11.46c | agent/P11.46c aff36c2 | trial outside the repository finds the walls; no Rust yet |
-| a386b10b79dd13e35 | performance-engineer (opus) | P11.35 | worktree-agent-a386b10b79dd13e35 751d1f7 | one test commit to join; square at night and speeds open |
+| aaebdd17947a5c7e9 | backend-engineer (opus) | P15.2b | agent/P15.2b a151ea10 | three corrections of attack-3 written, tests running |
+| a8bbafdc36608d81c | backend-engineer (opus) | P15.5e | agent/P15.5e 6ee56610 | corrections of the third look, last runs |
+| a7758d457375ae537 | security-auditor (opus) | P15.16d | own copy, changes nothing | attack on MCP, API and page started 11:03 |
+| afe70528e463d5d54 | test-engineer (opus) | P15.16c | agent/P15.16c a151ea10 | simulated crowd and raw requests started 11:05 |
+| a80f985b2eb581866 | rust-core-engineer (opus) | P15.16b | agent/P15.16b e37579bd | random commands as an AI sends them, then files |
+| a337109b0ea4dc2ef | wasm-bridge-engineer (opus) | P15.5c | agent/P15.5c af374446 | piece 1 of 5 ready (0881fc04), joined with piece 2 |
+| ac0203d3e8331a706 | file-formats-engineer (opus) | P15.14 | agent/P15.14a 48831ff1 | 81 files saved again and compared |
+| ae1fc76453db38ca2 | frontend-engineer (sonnet) | P15.18 | agent/P15.18 1e602d61 | started 10:14 |
+| aa87b60ab3a17de2b, a84e71e12d86e44ca | security-auditor (opus) | looks at P15.2b and P15.5e | reports in `.claude/reviews/` | finished; the second one looks once more at P15.5e |
 
 Older notes (2026-11-05):
 

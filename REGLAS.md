@@ -152,6 +152,7 @@
 - **R-97** · 2026-12-25 · **Not a dollar more than needed.** Services are free or our own. Mail goes through what costs nothing. No domain is bought for now: until the owner has one, BidCad gets a name like the company's other products on that server. (original: "si lo encuentras en masivos y gratis o lo creas, adelante, no vamos a pagar de más ni un dólar"; "no te preocupes por el dominio aún")
 - **R-98** · 2026-12-25 · **Nobody from outside is paid for security or for legal texts: we do both ourselves.** The security review before opening is ours, and terms, privacy and the rest are written by us from what we know of BidCad and the company. An outside review or a lawyer is not proposed again. (original: "no entendí por qué pagaría por alguien de afuera cuando te tengo a ti")
 - **R-99** · 2026-12-25 · **Unknown vulnerabilities are to be known or discovered; that they are unknown is no excuse.** Each part is attacked to the limit, with every kind of attack that can be imagined, known or not. (original: "no me sirve que me des excusas de las desconocidas, precisamente las tienen que conocer o descubrir, no mas excusas como esas")
+- **R-100** · 2026-12-25 · **The web, its addresses and the MCP connection are the most sensitive parts: attacks and corrections begin there**, before drawings and files. (original: "claramente la web y el mcp es lo mas sensible, la url y demas")
 
 ## Derived operating rules (from the above, binding)
 
