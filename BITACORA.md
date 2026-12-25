@@ -18,6 +18,17 @@
 
 ## 2026-12-24
 
+### 2026-12-24 19:46 -05 — Engine 21 in main: bright rooms while walking, clicks that wait their turn
+- **What changed:** The eye gets used to a room again, so rooms are bright by day, and no dashes show beside gaps, frames and casings (P11.51). The ring while walking follows the pointer exactly (P11.33). Showers, tubs, sinks and tall cabinets of a PDF plan are made as drawn (P11.46c). Clicks and keys wait for the commands before them, what palettes read holds up nobody, an upright picture is the middle of the view (P11.24). No new heavy work starts while memory is short; helper crates share the compile cache.
+- **Faults found on the way:** The session closed at 14:02 and stopped every agent; nothing was lost, measurements were repeated. Eight interface tests had failed since the properties palette asks about 3D objects: they counted what it reads as commands of the person; corrected. The computer ran out of memory at 18:25 with builds and a large browser open, hence the new rule.
+- **Files:** crates/render-gpu, scene, film, io, mcp, wasm, wasm-render; packages/workbench; e2e; scripts/heavy.sh; docs
+- **Commits:** 11 commits, 937e7bb7 to 1f3d2758
+- **Gate:** NOT RUN: scoped tests only. Rust 76 (3D view), 490 (scenes, films, files, MCP) and 252 (engine: 3D, plans, PDF, commands) passed; clippy, types, style, branding and layers clean; interface 1,058 of 1,075, the other 17 passed when repeated (9 after correcting the tests); browser 34 of 35 on the built page, the film of a tour ran out of time at image 45 of 48 on a busy computer and passed when repeated side by side with engine 20. On the running program 15 of 15; the double door waited for its hint without end the first time, just after the page had been reloaded, and passed in 23 s when repeated. Sizes (gzip): engine 7.99 MB, render 405 KB, trace 316 KB.
+- **Push:** pushed (origin/main at 1f3d2758), by the owner's permission to push current work
+- **Agents/models:** P11.24, P11.33, P11.46c, P11.51 (all opus), orchestrator (opus); escalations: none
+- **Cleanup:** work tree of P11.51 removed; cleanup.sh --gate at the end
+- **Notes:** The export of a video took 2.5 min against 2.1 with engine 20, at different loads: to be measured again on a quiet computer. Split view opening later behind the palettes: cause removed, time after it not measured.
+
 ### 2026-12-24 12:41 -05 — Engine 20 in main: a PDF plan becomes a furnished 3D house
 - **What changed:** Walls, doors, windows and rooms of a plan are found by their shape, without layers, and furniture by its outlines; what is not certain stays lines and is asked in the storeys panel or answered with model3d.plan.say (P11.46c). Pictures on surfaces, lamps of rooms, other words for each shop (P11.28), large scenes on the graphics card with repeated forms stored once (P11.48 part 3), the ways to move at hand on every screen and films named after the model (P11.49), a flight planned again keeps its way and a tour of the rooms never hurries (P11.50), the first step after going inside comes at once (P11.33), doubts of the PDF reader carry a code (P11.46a).
 - **Faults found on the way:** A break of 7 cm in the face of a wall built the wall twice; samples of a sheet's legend stood in the grass as surfaces; a spin of 153 degrees in under a second in tours. All corrected with tests.
