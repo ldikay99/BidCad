@@ -6,8 +6,11 @@
 //! Run: `bash scripts/test-db.sh run bash scripts/test-scope.sh rust bidcad-server-core`
 
 mod catalogue;
+mod deadlocks;
 mod defences;
+mod money;
 mod pens;
+mod people;
 mod sessions;
 mod walls;
 mod world;

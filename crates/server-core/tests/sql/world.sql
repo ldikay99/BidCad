@@ -8,7 +8,7 @@ create table test.names (id uuid primary key, word text not null);
 
 create function test.person(word text) returns void language sql as $$
   insert into bidcad.accounts (id, mail, mail_confirmed_at, password_hash, name, country, state, vault_salt)
-    values (test.id(word), word || '@example.test', now(), 'none', word, 'US', 'NY', test.hash(word));
+    values (test.id(word), word || '@example.test', now(), '$argon2id$none', word, 'US', 'NY', test.hash(word));
   insert into test.names values (test.id(word), word);
   insert into bidcad.sessions (id, account_id, cookie_hash, public_key, chain_hash, browser, system)
     values (test.id('session ' || word), test.id(word), test.hash('cookie ' || word), test.hash('key ' || word),

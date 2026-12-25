@@ -44,6 +44,9 @@ pub fn refused<T>(result: Result<T, sqlx::Error>) -> Option<String> {
 /// No right to the table, column or function, or a row the policy does not let in.
 pub const NO_RIGHT: &str = "42501";
 pub const NOT_UNIQUE: &str = "23505";
+/// A value or a step that must not happen at all.
+pub const NEVER: &str = "23514";
+pub const DEADLOCK: &str = "40P01";
 
 impl World {
     /// `None` without a database (see `testing`).

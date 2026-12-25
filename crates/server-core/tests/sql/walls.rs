@@ -80,12 +80,10 @@ pub async fn an_id_of_somebody_else_does_nothing(w: &World) -> Found {
             ] {
                 same(format!("{who} in {tenant}: {sql}"), words(&mut db, &sql).await.map_err(say)?.len(), 0)?;
             }
-            for sql in [
-                format!("update bidcad.drawings set name = 'mine' where id = {id}"),
-                format!("update bidcad.drawings set deleted_at = now() where id = {id}"),
-            ] {
-                same(format!("{who} in {tenant}: {sql}"), touch(&mut db, &sql).await.map_err(say)?, 0)?;
-            }
+            let sql = format!("update bidcad.drawings set name = 'mine' where id = {id}");
+            same(format!("{who} in {tenant}: {sql}"), touch(&mut db, &sql).await.map_err(say)?, 0)?;
+            let sql = format!("select bidcad.bin_drawing({id}, true)::text");
+            same(format!("{who} in {tenant}: {sql}"), words(&mut db, &sql).await.map_err(say)?, vec!["false".into()])?;
         }
     }
     Ok(())
@@ -213,6 +211,11 @@ pub async fn a_missing_setting_shows_nothing(w: &World) -> Found {
             0,
         )?;
     }
+    same(
+        "accounts, nothing set, tenants",
+        words(&mut *w.auth(Asks { tenant: "", account: "", session: "" }).await, "select name from bidcad.tenants").await.map_err(say)?.len(),
+        0,
+    )?;
     // A connection that goes back to the pool takes nothing along.
     let mut db = w.db.app.acquire().await.map_err(say)?;
     for _ in 0..2 {
@@ -288,6 +291,12 @@ pub async fn the_roles_have_no_other_way(w: &World) -> Found {
         "update bidcad.drawings set holder_from_seq = 0",
         "update bidcad.drawings set head_seq = 0",
         "update bidcad.drawings set tenant_id = test.id('studio')",
+        "update bidcad.drawings set deleted_at = now()",
+        "insert into bidcad.drawings (id, tenant_id, name, holder_id, created_by) values (test.id('mine'), test.id('rival'), 'x', test.id('rita'), test.id('rita'))",
+        // The number of a session is nobody else's business.
+        "select session_id from bidcad.drawing_leases",
+        "select session_id from bidcad.drawing_ops",
+        "select session_id from bidcad.drawing_versions",
         "select pen_hash from bidcad.drawing_leases",
         "select ticket_hash from bidcad.uploads",
         "select mail from bidcad.accounts",
@@ -348,6 +357,42 @@ pub async fn companies_are_apart_too(w: &World) -> Found {
     let invites = "select role from bidcad.invites";
     same("the invited", read(asks("paul", ""), invites).await?.len(), 1)?;
     same("somebody else", read(asks("ron", "rival"), invites).await?.len(), 0)?;
+    // The name of a company: its people, and nobody by naming its number.
+    let names = "select name from bidcad.tenants order by name";
+    same("one's own workspaces", read(asks("mia", ""), names).await?, vec!["mia home".into(), "studio".into()])?;
+    same("where one belongs", read(asks("mia", "studio"), names).await?, vec!["mia home".into(), "studio".into()])?;
+    same("who left", read(asks("fred", "studio"), names).await?.len(), 0)?;
+    // A workspace that somebody only names shows nothing and takes nothing, in every table.
+    for table in ["memberships", "seats", "invites", "subscriptions", "payment_orders", "payment_reminders", "accepted_texts"] {
+        for who in ["ron", "fred"] {
+            let sql = format!(
+                "select tenant_id::text from bidcad.{table} where tenant_id = test.id('studio') and {}",
+                if table == "memberships" { "account_id <> test.id('fred')" } else { "true" }
+            );
+            same(format!("{who} names studio, {table}"), read(asks(who, "studio"), &sql).await?.len(), 0)?;
+        }
+    }
+    // Without a person it counts as it is: a message of the payment provider.
+    same(
+        "the payment",
+        read(Asks { tenant: "studio", account: "", session: "" }, "select status from bidcad.subscriptions").await?,
+        vec!["active".into()],
+    )?;
+    for sql in [
+        "update bidcad.tenants set name = 'mine'",
+        "update bidcad.subscriptions set status = 'read_only'",
+        "update bidcad.subscriptions set seats = 99",
+        "update bidcad.payment_orders set net_cents = 1",
+        "update bidcad.payment_reminders set sent_at = now()",
+    ] {
+        // Somebody of another company, somebody who left, and people of the company who are not its owner.
+        for who in ["ron", "fred", "mia", "adam"] {
+            same(format!("{who}: {sql}"), touch(&mut *w.auth(asks(who, "studio")).await, sql).await.map_err(say)?, 0)?;
+        }
+    }
+    same("the owner renames", touch(&mut *w.auth(asks("olga", "studio")).await, "update bidcad.tenants set name = 'new'").await.map_err(say)?, 1)?;
+    let sql = "insert into bidcad.tenants (id, kind, name) values (test.id('other'), 'company', 'x')";
+    same("a workspace of another number", refused(touch(&mut *w.auth(asks("ron", "rival")).await, sql).await), Some(NO_RIGHT.to_owned()))?;
     // Being named in a row of another workspace gives no right to change it.
     for sql in [
         "update bidcad.memberships set role = 'administrator'",
@@ -398,37 +443,71 @@ pub async fn the_log_tells_each_what_is_theirs(w: &World) -> Found {
     ] {
         same(&sql, refused(touch(&mut *w.app(asks("mia", "studio")).await, &sql).await), (!may).then(|| NO_RIGHT.to_owned()))?;
     }
+    // The server writes in the name of the person who asks, never of another, and without a person of nobody.
+    for (who, tenant, actor, may) in [
+        ("olga", "studio", "test.id('olga')", true),
+        ("olga", "studio", "test.id('mia')", false),
+        ("olga", "studio", "null", false),
+        ("", "studio", "null", true),
+        ("", "studio", "test.id('olga')", false),
+        ("ron", "studio", "test.id('ron')", false),
+    ] {
+        let sql = format!(
+            "insert into bidcad.audit_log (tenant_id, kind, actor, action, outcome) values (test.id('studio'), 'people', {actor}, 'x', 'done')"
+        );
+        same(format!("{who} as {actor}"), refused(touch(&mut *w.auth(asks(who, tenant)).await, &sql).await), (!may).then(|| NO_RIGHT.to_owned()))?;
+    }
     // A line of kind `support` is written by the command of ours alone, never by the server, and always says why.
-    let support = "insert into bidcad.audit_log (tenant_id, kind, drawing_id, action, outcome) values (test.id('studio'), 'support', test.id('plan mia'), 'x', 'done')";
-    same("the server writes support", refused(touch(&mut *w.auth(asks("olga", "studio")).await, support).await), Some(NO_RIGHT.to_owned()))?;
+    let support = |reason: &str| {
+        format!(
+            "insert into bidcad.audit_log (tenant_id, kind, actor, drawing_id, action, outcome, reason) values (test.id('studio'), 'support', test.id('olga'), test.id('plan mia'), 'x', 'done', {reason})"
+        )
+    };
+    let ours = "insert into bidcad.audit_log (tenant_id, kind, actor, drawing_id, action, outcome) values (test.id('studio'), 'support', test.id('olga'), test.id('plan mia'), 'x', 'done')";
+    same("the server writes support", refused(touch(&mut *w.auth(asks("olga", "studio")).await, ours).await), Some(NO_RIGHT.to_owned()))?;
     let mut db = w.db.admin.acquire().await.map_err(say)?;
-    same("support without a reason", refused(touch(&mut db, support).await), Some("23514".to_owned()))?;
+    same("support without a reason", refused(touch(&mut db, &support("null")).await), Some(NEVER.to_owned()))?;
     // A line about people that names a drawing is refused by the table itself.
     same(
         "a drawing in a line about people",
         refused(touch(&mut *w.auth(asks("olga", "studio")).await, &line("olga", "people", "test.id('plan mia')")).await),
-        Some("23514".to_owned()),
+        Some(NEVER.to_owned()),
     )
 }
 
 /// What somebody agreed to, and that a reminder went out: written once, seen by whom it concerns, never changed or removed.
 pub async fn proofs_stay(w: &World) -> Found {
     let texts = "select text from bidcad.accepted_texts order by text";
-    for (who, tenant, want) in [("mia", "", 1), ("mia", "studio", 2), ("rita", "rival", 2), ("ron", "", 1), ("paul", "paul home", 1)] {
+    for (who, tenant, want) in [("mia", "", 1), ("mia", "studio", 1), ("rita", "rival", 2), ("ron", "", 1), ("paul", "paul home", 1)] {
         same(format!("{who} in {tenant}"), words(&mut *w.auth(asks(who, tenant)).await, texts).await.map_err(say)?.len(), want)?;
     }
     for sql in [
         "update bidcad.accepted_texts set version = 'x'",
         "delete from bidcad.accepted_texts",
-        "delete from bidcad.accounts where id = test.id('ron')",
         "update bidcad.payment_reminders set period_end = now()",
         "delete from bidcad.payment_reminders",
+        // The time is ours, not the one of a mistaken program.
+        "insert into bidcad.accepted_texts (account_id, text, version, locale, accepted_at) values (test.id('rita'), 'terms', '2', 'en', now() - interval '1 year')",
+        "insert into bidcad.payment_reminders (tenant_id, period_end, kind, days_before, account_id, sent_at) values (test.id('rival'), now(), 'renewal', 10, test.id('rita'), now())",
     ] {
-        let got = refused(touch(&mut *w.auth(asks("ron", "rival")).await, sql).await);
-        if !matches!(got.as_deref(), Some(NO_RIGHT | "23001" | "23503")) {
-            return Err(format!("{sql}: got {got:?}"));
-        }
+        same(sql, refused(touch(&mut *w.auth(asks("rita", "rival")).await, sql).await), Some(NO_RIGHT.to_owned()))?;
     }
+    // Somebody with nothing but a consent: that line alone keeps the account.
+    w.admin(
+        "insert into bidcad.accounts (id, mail, password_hash, name, country, state, vault_salt) values (test.id('sam'), 'sam@example.test', '$argon2id$none', 'sam', 'US', 'CA', test.hash('sam'));
+         insert into bidcad.accepted_texts (account_id, text, version, locale) values (test.id('sam'), 'terms', '2026-12', 'en')",
+    )
+    .await?;
+    let gone = touch(&mut *w.auth(asks("sam", "")).await, "delete from bidcad.accounts where id = test.id('sam')").await;
+    let by = gone.err().and_then(|e| e.as_database_error().and_then(|d| d.constraint().map(str::to_owned)));
+    same("deleting an account that agreed to something", by, Some("accepted_texts_account_id_fkey".to_owned()))?;
+    // A reminder that waits is marked as sent once. After that nobody touches it.
+    w.admin("insert into bidcad.payment_reminders (tenant_id, period_end, kind, days_before, account_id) values (test.id('rival'), now(), 'renewal', 10, test.id('rita'))").await?;
+    let sent = "update bidcad.payment_reminders set sent_at = now()";
+    let mut db = w.auth(asks("rita", "rival")).await;
+    same("sent", touch(&mut db, sent).await.map_err(say)?, 1)?;
+    same("sent again", touch(&mut db, sent).await.map_err(say)?, 0)?;
+    drop(db);
     let agrees = |who: &str, tenant: &str| {
         format!(
             "insert into bidcad.accepted_texts (account_id, tenant_id, text, version, locale) values (test.id('{who}'), {tenant}, 'terms', '2', 'en')"
@@ -447,28 +526,6 @@ pub async fn proofs_stay(w: &World) -> Found {
     same("a reminder again", refused(touch(&mut *w.auth(asks("rita", "rival")).await, again).await), Some(NOT_UNIQUE.to_owned()))
 }
 
-/// What is given back is never more than was paid, and the total is the sum that was shown.
-pub async fn the_sums_of_an_order_fit(w: &World) -> Found {
-    for (sql, wrong) in [
-        ("update bidcad.payment_orders set tax_cents = 2210", true),
-        ("update bidcad.payment_orders set tax_cents = 2210, total_cents = 27000", true),
-        ("update bidcad.payment_orders set tax_cents = 2210, total_cents = 27110", false),
-        ("update bidcad.payment_orders set given_back_cents = 100", true),
-        (
-            "update bidcad.payment_orders set state = 'paid', provider_payment = 'p', tax_cents = 2210, total_cents = 27110, given_back_cents = 100",
-            false,
-        ),
-        (
-            "update bidcad.payment_orders set state = 'paid', provider_payment = 'p', tax_cents = 2210, total_cents = 27110, given_back_cents = 27111",
-            true,
-        ),
-        ("update bidcad.payment_orders set bill_state = 'NY'", true),
-    ] {
-        same(sql, refused(touch(&mut *w.auth(asks("rita", "rival")).await, sql).await), wrong.then(|| "23514".to_owned()))?;
-    }
-    Ok(())
-}
-
 /// Keys of actions and the list of what a new browser opened: each account its own.
 pub async fn keys_and_openings_are_ones_own(w: &World) -> Found {
     let key = |who: &str| {
@@ -485,6 +542,19 @@ pub async fn keys_and_openings_are_ones_own(w: &World) -> Found {
     let mut db = w.app(asks("mia", "studio")).await;
     same("read", words(&mut db, "select actor from bidcad.action_keys").await.map_err(say)?.len(), 1)?;
     same("in the name of another", refused(touch(&mut db, &key("ron")).await), Some(NO_RIGHT.to_owned()))?;
+    // The role for accounts: one's own, or, without a person, only words that are no account, and what is over.
+    w.admin(
+        "insert into bidcad.action_keys (actor, key, operation, fingerprint) values ('provider', 'k', 'payments.event', test.hash('x'));
+         insert into bidcad.action_keys (actor, key, operation, fingerprint, expires_at) values (test.id('ron')::text, 'old', 'x', test.hash('x'), now() - interval '1 day')",
+    )
+    .await?;
+    let keys = "select key from bidcad.action_keys where expires_at > now()";
+    let count = async |who: &str, sql: &str| touch(&mut *w.auth(asks(who, "")).await, sql).await.map_err(say);
+    same("mia's keys", count("mia", keys).await?, 1)?;
+    same("without a person: the provider's alone", count("", keys).await?, 1)?;
+    same("without a person, changed", count("", "update bidcad.action_keys set answer = '{}'").await?, 1)?;
+    same("without a person, removed", count("", "delete from bidcad.action_keys").await?, 2)?;
+    same("in the name of an account", refused(touch(&mut *w.auth(asks("", "")).await, &key("ron")).await), Some(NO_RIGHT.to_owned()))?;
     let mut db = w.app(asks("mia", "studio")).await;
     let open =
         |who: &str, plan: &str| format!("insert into bidcad.new_browser_opens (account_id, drawing_id) values (test.id('{who}'), test.id('{plan}'))");
@@ -506,5 +576,5 @@ macro_rules! tests {
 tests! {
     wall_inside_company an_id_of_somebody_else_does_nothing only_who_may_edit_changes_a_drawing the_wall_between_workspaces_holds_alone
     who_left_reads_nothing a_missing_setting_shows_nothing receiver_sees_no_past a_closed_place_reads_nothing the_roles_have_no_other_way
-    proofs_stay the_sums_of_an_order_fit companies_are_apart_too the_log_tells_each_what_is_theirs keys_and_openings_are_ones_own
+    proofs_stay companies_are_apart_too the_log_tells_each_what_is_theirs keys_and_openings_are_ones_own
 }

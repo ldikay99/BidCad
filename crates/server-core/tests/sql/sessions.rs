@@ -121,7 +121,7 @@ pub async fn ten_logins_one_live(w: &World) -> Found {
         let pool = w.db.auth.clone();
         tasks.push(tokio::spawn(async move {
             let mut tx = pool.begin().await.map_err(say)?;
-            touch(&mut tx, "select 1 from bidcad.accounts where id = test.id('paul') for update").await.map_err(say)?;
+            touch(&mut tx, "select 1 from bidcad.accounts where id = test.id('paul') for no key update").await.map_err(say)?;
             let live = words(&mut tx, "select (id = test.id('session paul'))::text from bidcad.sessions where account_id = test.id('paul') and ended_at is null").await.map_err(say)?;
             if live != ["true"] {
                 return Ok::<bool, String>(false);
@@ -173,10 +173,38 @@ pub async fn one_last_upload_and_not_two(w: &World) -> Found {
     Ok(())
 }
 
+/// "Go on" and "Allow" are pressed while the session ends, or after it.
+pub async fn nothing_is_allowed_in_an_ended_session(w: &World) -> Found {
+    let go_on = "update bidcad.ai_connections set active_session = test.id('session mia') where id = test.id('ai mia') returning 'on'";
+    let allow = "update bidcad.oauth_requests set account_id = test.id('mia'), session_id = test.id('session mia'), epoch = 0, code_hash = test.hash('new code') \
+                 where id = test.id('new sign-in') returning 'allowed'";
+    w.admin(
+        "insert into bidcad.oauth_requests (id, client_id, redirect_uri, challenge, resource, expires_at) \
+             values (test.id('new sign-in'), 'https://ai.example.test/client', 'https://ai.example.test/back', repeat('c', 43), 'https://bidcad.example.test/mcp', now() + interval '1 minute')",
+    )
+    .await?;
+    for (what, press) in [("go on", go_on), ("allow", allow)] {
+        // Not active yet, so that the end of the session has nothing of it to lock.
+        w.admin("update bidcad.ai_connections set active_session = null; update bidcad.sessions set ended_at = null, end_reason = null where id = test.id('session mia')")
+            .await?;
+        // Alive: it works.
+        same(what, words(&mut *w.auth(asks("mia", "")).await, press).await.map_err(say)?.len(), 1)?;
+        // At the same moment, and without the lock of the caller: the guard alone has to see it.
+        let mut ending = w.auth(asks("mia", "")).await;
+        touch(&mut ending, "select bidcad.end_session(test.id('session mia'), 'not_me')").await.map_err(say)?;
+        let pressed = At::once(w.auth(asks("mia", "")).await, press.to_owned()).await;
+        pressed.waits(w).await?;
+        ending.commit().await.map_err(say)?;
+        same(format!("{what} while the session ends"), refused(pressed.end().await), Some(NO_RIGHT.to_owned()))?;
+        same(format!("{what} after its end"), refused(touch(&mut *w.auth(asks("mia", "")).await, press).await), Some(NO_RIGHT.to_owned()))?;
+    }
+    Ok(())
+}
+
 macro_rules! tests {
     ($($name:ident)+) => { mod tests { use super::*; $(#[tokio::test] async fn $name() { holds(check!(super::$name)).await; })+ } };
 }
 tests! {
     an_end_takes_everything_pending an_end_for_safety_leaves_no_seconds a_session_ends_once ten_logins_one_live
-    two_live_sessions_are_impossible one_last_upload_and_not_two
+    two_live_sessions_are_impossible one_last_upload_and_not_two nothing_is_allowed_in_an_ended_session
 }

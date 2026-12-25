@@ -8,6 +8,7 @@
 #   bash scripts/test-db.sh down [NAME]       remove it
 #   bash scripts/test-db.sh prepare           write the offline data of sqlx (crates/server-core/.sqlx) again
 #
+# The instance says of itself that it may be thrown away (bidcad.throwaway); tests refuse any other.
 # The container carries com.bidcad.project=bidcad and ends by itself after two hours, whatever happened to this script.
 # It is heavy work: scripts/heavy.sh bash scripts/test-db.sh run bash scripts/test-scope.sh rust bidcad-server-core
 set -Eeuo pipefail
@@ -16,7 +17,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # postgres 18.7 (alpine), by tag and digest, the same as in docker/compose.yaml
 IMAGE="postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
 PREFIX="bidcad-test-db"
-usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 fail() { echo "test-db: $*" >&2; exit 1; }
 
 container_of() {
@@ -36,7 +37,7 @@ start() { # start CONTAINER: sets URL
     --tmpfs /var/lib/postgresql:size=360m \
     -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$password" \
     --entrypoint timeout "$IMAGE" -s INT 7200 docker-entrypoint.sh postgres \
-    -c shared_buffers=48MB -c work_mem=2MB -c maintenance_work_mem=16MB -c max_connections=60 -c max_parallel_workers=0 \
+    -c bidcad.throwaway=on -c shared_buffers=48MB -c work_mem=2MB -c maintenance_work_mem=16MB -c max_connections=60 -c max_parallel_workers=0 \
     -c wal_level=minimal -c max_wal_senders=0 -c min_wal_size=32MB -c max_wal_size=64MB \
     -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off -c autovacuum_max_workers=1 >/dev/null \
     || fail "the container did not start"

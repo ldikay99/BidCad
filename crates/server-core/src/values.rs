@@ -4,8 +4,11 @@
 //! server refuses to start with it. A slip of the finger in the number of steps would delete history for good.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::marker::PhantomData;
 
-use serde::Deserialize;
+use serde::de::{self, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use sqlx::PgConnection;
 
 /// `permissions.json`, as built into the program.
@@ -30,6 +33,28 @@ fn read<'a, T: Deserialize<'a>>(file: &'static str, text: &'a str) -> Result<T, 
 
 fn refuse<T>(file: &'static str, value: T, problems: Vec<String>) -> Result<T, ValuesError> {
     if problems.is_empty() { Ok(value) } else { Err(ValuesError::Refused { file, problems }) }
+}
+
+/// A map in which every name stands once. JSON itself would take the last one and say nothing.
+fn once_each<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<BTreeMap<String, T>, D::Error> {
+    struct Names<T>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Names<T> {
+        type Value = BTreeMap<String, T>;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a map in which every name stands once")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut all = BTreeMap::new();
+            while let Some((name, value)) = map.next_entry::<String, T>()? {
+                if all.contains_key(&name) {
+                    return Err(de::Error::custom(format_args!("{name} stands there twice")));
+                }
+                all.insert(name, value);
+            }
+            Ok(all)
+        }
+    }
+    from.deserialize_map(Names(PhantomData))
 }
 
 // ---------------------------------------------------------------- permissions
@@ -183,6 +208,7 @@ impl Permissions {
         #[serde(deny_unknown_fields)]
         struct File {
             drawings: Vec<Line>,
+            #[serde(deserialize_with = "once_each")]
             operations: BTreeMap<String, Operation>,
         }
         let file: File = read("permissions.json", text)?;
@@ -372,33 +398,22 @@ mod tests {
         }
     }
 
-    /// What is still measured (P15.23a) is empty in the file, so the server cannot start with it.
+    /// A value that is still being measured is `null`. The server cannot start with it and says which one it is.
     #[test]
     fn values_not_measured_yet_are_refused_by_name() {
-        let empty: Vec<&str> = ["support_every_marks", "whole_every_supports", "zstd_level"]
-            .into_iter()
-            .filter(|n| HISTORY.contains(&format!("\"{n}\": null")))
-            .collect();
-        match History::parse(HISTORY) {
-            Ok(_) => assert!(empty.is_empty()),
-            Err(e) => {
-                assert!(!empty.is_empty(), "{e}");
-                assert_eq!(e.to_string().matches("not measured yet").count(), empty.len(), "{e}");
-                for name in empty {
-                    assert!(e.to_string().contains(name), "{e}");
-                }
-            }
-        }
+        let changed = HISTORY.replace("\"zstd_level\": 9", "\"zstd_level\": null").replace("\"steps_kept\": 1000", "\"steps_kept\": null");
+        let said = History::parse(&changed).expect_err("two values are missing").to_string();
+        assert!(said.contains("steps_kept is empty") && said.contains("zstd_level is empty"), "{said}");
+        assert_eq!(said.matches("not measured yet").count(), 2, "{said}");
     }
 
-    fn whole_history() -> String {
-        HISTORY.replace("null", "5")
-    }
-
+    /// The first two are the owner's, the others were measured (P15.23a).
     #[test]
-    fn a_whole_history_file_is_taken_with_the_values_of_the_owner() {
-        let h = History::parse(&whole_history()).expect("history.json");
+    fn the_history_file_is_whole() {
+        let h = History::parse(HISTORY).expect("history.json");
         assert_eq!((h.steps_kept, h.mark_every_steps), (1000, 200));
+        assert_eq!((h.zstd_level, h.support_every_marks, h.whole_every_supports), (9, 5, 10));
+        assert_eq!((h.rows_mib_per_drawing, h.rows_mib_per_account), (4, 8));
     }
 
     #[test]
@@ -407,13 +422,13 @@ mod tests {
             ("1000", "100"),
             ("200", "2000"),
             ("\"rows_mib_per_drawing\": 4", "\"rows_mib_per_drawing\": 0"),
-            ("64", "2"),
-            ("50", "101"),
+            ("\"rows_mib_per_account\": 8", "\"rows_mib_per_account\": 2"),
+            ("\"whole_above_percent\": 50", "\"whole_above_percent\": 101"),
             ("1000", "1000.5"),
             ("steps_kept", "step_kept"),
         ] {
-            let changed = whole_history().replacen(from, to, 1);
-            assert_ne!(changed, whole_history());
+            let changed = HISTORY.replacen(from, to, 1);
+            assert_ne!(changed, HISTORY);
             assert!(History::parse(&changed).is_err(), "{from} -> {to}");
         }
     }
@@ -443,6 +458,8 @@ mod tests {
             ("\"drawing\": \"edit\", \"pen\"", "\"pen\""),
             ("\"person\": \"anyone\"", "\"person\": \"anyone\", \"role\": [\"owner\"]"),
             ("\"once\": true", "\"once\": true, \"not_once\": \"why\""),
+            // The same operation twice: the weaker line would win without a word.
+            ("\"auth.confirm\":", "\"auth.signup\":"),
         ] {
             let changed = PERMISSIONS.replacen(from, to, 1);
             assert_ne!(changed, PERMISSIONS);

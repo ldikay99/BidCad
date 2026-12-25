@@ -2,10 +2,10 @@
   "steps_kept": 1000,
   "mark_every_steps": 200,
   "rows_mib_per_drawing": 4,
-  "rows_mib_per_account": 64,
-  "support_every_marks": null,
-  "whole_every_supports": null,
+  "rows_mib_per_account": 8,
+  "support_every_marks": 5,
+  "whole_every_supports": 10,
   "whole_above_percent": 50,
   "whole_only_above_mb": 100,
-  "zstd_level": null
+  "zstd_level": 9
 }

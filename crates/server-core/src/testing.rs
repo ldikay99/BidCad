@@ -40,8 +40,16 @@ impl TestDatabase {
             }
             Err(_) => return Err(format!("{URL} is not set, and {REQUIRED} asks for it").into()),
         };
-        let instance = PgConnectOptions::from_str(&url)?.disable_statement_logging();
+        Self::create_in(PgConnectOptions::from_str(&url)?.disable_statement_logging()).await.map(Some)
+    }
+
+    /// Refuses an instance that does not say that it may be thrown away: here roles get new passwords and databases go.
+    pub async fn create_in(instance: PgConnectOptions) -> Result<Self, Error> {
         let mut root = PgConnection::connect_with(&instance).await?;
+        let throwaway: Option<String> = sqlx::query_scalar("select current_setting('bidcad.throwaway', true)").fetch_one(&mut root).await?;
+        if throwaway.as_deref() != Some("on") {
+            return Err(format!("{URL} is no throwaway instance. Only scripts/test-db.sh starts one").into());
+        }
         let template = template(&mut root, &instance).await?;
         let name = format!("bidcad_t_{}", uuid::Uuid::new_v4().simple());
         root.execute(AssertSqlSafe(format!("create database {name} template {template}"))).await?;
@@ -51,7 +59,7 @@ impl TestDatabase {
         let admin = PgPoolOptions::new().max_connections(4).connect_lazy_with(instance.clone().database(&name));
         // Rights on a database are not copied with it.
         sqlx::raw_sql(schema::DATABASE).execute(&admin).await?;
-        Ok(Some(Self { app: pool("bidcad_app"), auth: pool("bidcad_auth"), admin, instance, name }))
+        Ok(Self { app: pool("bidcad_app"), auth: pool("bidcad_auth"), admin, instance, name })
     }
 
     /// Removes the database. After a failed test it stays until the instance goes.

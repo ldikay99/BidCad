@@ -25,7 +25,13 @@ pub async fn losing_the_right_closes_the_pen(w: &World) -> Found {
         ("studio", "update bidcad.seats set last_given_at = now()", open),
         ("mia home", "delete from bidcad.seats", open),
     ] {
-        let mut db = w.auth(asks("olga", tenant)).await;
+        // Always the owner of that workspace: nobody else may do all of this.
+        let owner = match tenant {
+            "studio" => "olga",
+            "rival" => "rita",
+            _ => "mia",
+        };
+        let mut db = w.auth(asks(owner, tenant)).await;
         if touch(&mut db, sql).await.map_err(say)? == 0 {
             return Err(format!("changed nothing: {sql}"));
         }
@@ -170,7 +176,47 @@ pub async fn a_record_and_the_end_at_once(w: &World) -> Found {
     same("after the 5 seconds", late.end().await.map_err(say)?, vec![None])
 }
 
+/// A drawing in the bin takes no record, its pen is free, and it comes back as it was.
+pub async fn the_bin_closes_the_pen(w: &World) -> Found {
+    let bin = |d: &str, away: bool| format!("select bidcad.bin_drawing(test.id('{d}'), {away})::text");
+    let state = "select concat_ws(' ', (select state from bidcad.drawing_leases where drawing_id = d.id), d.deleted_at is not null, d.head_seq) from bidcad.drawings d where d.id = test.id('plan mia')";
+    // Not by whoever may not: a colleague, an owner without a seat, somebody of another company.
+    for (who, tenant) in [("carl", "studio"), ("adam", "studio"), ("olga", "studio"), ("ron", "rival"), ("mia", "mia home")] {
+        same(
+            format!("{who} in {tenant}"),
+            words(&mut *w.app(asks(who, tenant)).await, &bin("plan mia", true)).await.map_err(say)?,
+            vec!["false".into()],
+        )?;
+    }
+    same("untouched", w.truth::<String>(state).await, "open f 5".into())?;
+
+    // A save on its way: the bin waits for it, and does not stand against it.
+    let mut save = w.app(asks("mia", "studio")).await;
+    same("pen", words(&mut save, "select stand_in.hold_pen(test.id('plan mia'))::text").await.map_err(say)?, vec!["true".into()])?;
+    let away = At::once(w.app(asks("mia", "studio")).await, bin("plan mia", true)).await;
+    away.waits(w).await?;
+    same("the save", words(&mut save, "select stand_in.append(test.id('plan mia'), 'pen plan mia', 5)::text").await.map_err(say)?, vec!["6".into()])?;
+    save.commit().await.map_err(say)?;
+    same("in the bin", away.end().await.map_err(say)?, vec![Some("true".into())])?;
+    same("pen closed", w.truth::<String>(state).await, "closing t 6".into())?;
+    same(
+        "no second left",
+        w.truth::<bool>("select closes_at <= clock_timestamp() from bidcad.drawing_leases where drawing_id = test.id('plan mia')").await,
+        true,
+    )?;
+
+    // Whoever writes the column by another way closes the pen too, and `append` looks at the bin by itself.
+    w.admin("update bidcad.drawing_leases set state = 'open', closes_at = null where drawing_id = test.id('plan mia')").await?;
+    let late = At::once(w.app(asks("mia", "studio")).await, "select stand_in.append(test.id('plan mia'), 'pen plan mia', 6)::text".into()).await;
+    same("a record for the bin", late.end().await.map_err(say)?, vec![None])?;
+    let mut back = w.app(asks("mia", "studio")).await;
+    same("back", words(&mut back, &bin("plan mia", false)).await.map_err(say)?, vec!["true".into()])?;
+    back.commit().await.map_err(say)?;
+    w.admin("update bidcad.drawings set deleted_at = now() where id = test.id('plan mia')").await?;
+    same("another way", w.truth::<String>(state).await, "closing t 6".into())
+}
+
 macro_rules! tests {
     ($($name:ident)+) => { mod tests { use super::*; $(#[tokio::test] async fn $name() { holds(check!(super::$name)).await; })+ } };
 }
-tests! { losing_the_right_closes_the_pen one_pen_for_one_session a_pen_never_outlives_its_right a_record_and_the_end_at_once }
+tests! { losing_the_right_closes_the_pen one_pen_for_one_session a_pen_never_outlives_its_right a_record_and_the_end_at_once the_bin_closes_the_pen }
