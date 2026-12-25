@@ -114,10 +114,15 @@ export function serveCommands(engine: FakeEngine, handlers: Record<string, Comma
 
 /** The commands a person's action caused: the reads the dialogs make to show their values are left out. */
 export function writes(engine: FakeEngine): Array<{ id: string; params: unknown }> {
-  const reads = new Set(["getvar", "properties", "style.list", "dimstyle.list", "fonts.list", "help.about"]);
+  const reads = new Set([
+    ...["getvar", "properties", "style.list", "dimstyle.list", "fonts.list", "help.about"],
+    // What the palettes read about the selected objects.
+    ...["model3d.get", "model3d.materials", "model3d.scene", "model3d.parts"],
+  ]);
+  const lists = new Set(["linetype", "fonts", "level"]);
   return engine
     .callsOf("cmd.execute")
     .map((c) => c.params as { id: string; params: unknown })
     .filter((c) => !reads.has(c.id) && !(c.id === "options" && c.params === null))
-    .filter((c) => !((c.id === "linetype" || c.id === "fonts") && JSON.stringify(c.params) === "{}"));
+    .filter((c) => !(lists.has(c.id) && JSON.stringify(c.params) === "{}"));
 }

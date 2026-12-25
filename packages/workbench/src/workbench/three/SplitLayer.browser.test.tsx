@@ -180,8 +180,10 @@ describe("the halves", () => {
     });
     // Hardly any room: the view cube and the toolbar stay.
     low(150);
-    await waitFor(() => expect(controls()).toBeNull());
-    expect(cube().bottom).toBeLessThanOrEqual(bar().top);
+    await waitFor(() => {
+      expect(controls()).toBeNull();
+      expect(cube().bottom).toBeLessThanOrEqual(bar().top);
+    });
   });
 
   it("gives each view its controls and marks the one in use", async () => {
