@@ -100,16 +100,34 @@ fn cosines() -> [[f32; 8]; 8] {
     })
 }
 
-/// Rows to frequencies, then turned over: twice of it is the whole transform.
+/// Rows to frequencies, then turned over: twice of it is the whole transform. All eight rows go
+/// together, which is how vector instructions want them.
 fn transform(b: &Block, c: &[[f32; 8]; 8]) -> Block {
+    let mut columns = [[0.0f32; 8]; 8];
+    for (y, row) in b.as_chunks::<8>().0.iter().enumerate() {
+        for (column, v) in columns.iter_mut().zip(row) {
+            if let Some(to) = column.get_mut(y) {
+                *to = *v;
+            }
+        }
+    }
     let mut out = [0.0; 64];
-    let rows = b.as_chunks::<8>().0;
     for (o, line) in out.as_chunks_mut::<8>().0.iter_mut().zip(c) {
-        for (v, row) in o.iter_mut().zip(rows) {
-            *v = row.iter().zip(line).map(|(a, b)| a * b).sum();
+        for (column, k) in columns.iter().zip(line) {
+            for (sum, v) in o.iter_mut().zip(column) {
+                *sum += v * k;
+            }
         }
     }
     out
+}
+
+/// `v` to the nearest whole number, halves away from zero: `f32::round`, which the browser has no
+/// instruction for.
+fn whole(v: f32) -> i32 {
+    let down = v.trunc();
+    let up = if (v - down).abs() >= 0.5 { 1.0f32.copysign(v) } else { 0.0 };
+    (down + up) as i32
 }
 
 /// A symbol of one of the four Huffman tables and the bits that follow it.
@@ -231,7 +249,7 @@ pub(super) fn encode(img: &Image, keep: Keep, quality: u32) -> Option<Vec<u8>> {
         let mut b = [0i32; 64];
         for ((o, i), q) in b.iter_mut().zip(ZIGZAG).zip(q) {
             // Larger values than a baseline file can hold do not come from 8 bits.
-            *o = (f.get(usize::from(i))? / f32::from(*q)).round().clamp(-1023.0, 1023.0) as i32;
+            *o = whole(f.get(usize::from(i))? / f32::from(*q)).clamp(-1023, 1023);
         }
         codes(&b, before.get_mut(which)?, u8::from(which > 0), &mut list);
         Some(())
@@ -301,6 +319,16 @@ pub(super) fn encode(img: &Image, keep: Keep, quality: u32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_numbers_are_those_of_round() {
+        for i in -40_000i32..40_000 {
+            let v = i as f32 * 0.03125;
+            for v in [v, v.next_up(), v.next_down()] {
+                assert_eq!(whole(v), v.round() as i32, "{v}");
+            }
+        }
+    }
 
     /// A small baseline decoder: brightness and colour differences of every component.
     fn decode(b: &[u8]) -> (usize, usize, Vec<[f32; 3]>) {

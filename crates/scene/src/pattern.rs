@@ -436,10 +436,11 @@ impl Ground for Plain {
         let (x0, y0) = (wrap(x, n[0]), wrap(y, n[1]));
         let (x1, y1) = (if x0 + 1 == n[0] { 0 } else { x0 + 1 }, if y0 + 1 == n[1] { 0 } else { y0 + 1 });
         // One of 256 evenly spread slopes per axis.
-        [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| {
+        let at = |x, y| {
             let h = hash(x, y, seed);
             [(h & 0xff) as f32 * (2.0 / 255.0) - 1.0, ((h >> 8) & 0xff) as f32 * (2.0 / 255.0) - 1.0]
-        })
+        };
+        [at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1)]
     }
 
     #[inline]

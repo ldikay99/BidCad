@@ -104,7 +104,7 @@ pub fn bake(m: &Material3d, pixels: u32) -> Option<BakedTextures> {
     if m.pattern == bidcad_doc::Pattern3d::None {
         return None;
     }
-    let b = bidcad_scene::pattern::bake(m, pixels);
+    let b = bidcad_io::model3d::bake_pattern(m, pixels);
     let image = |rgba: Vec<u8>| Some(Image { width: b.width, height: b.height, rgba }).filter(Image::is_valid);
     let size = [b.size[0] as f32, b.size[1] as f32];
     Some(BakedTextures { color: image(b.base_color), normal: image(b.normal), surface: image(b.roughness_metallic), size, glow: None, picture: None })

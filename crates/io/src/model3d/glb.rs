@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use bidcad_doc::{Category3d, Handle, LightKind, Material3d};
 use bidcad_geom::{Mat4, Vec2, Vec3};
+use bidcad_scene::pattern::{Baked, Baking};
 use bidcad_scene::{Form, Node, Scene, SceneCamera, SceneLight, SceneMesh, SceneTour};
 use serde_json::{Map, Value, json};
 
@@ -101,7 +102,10 @@ impl Glb {
 
     /// Vertex data with `N` numbers per vertex; `bounds` adds the lowest and highest values.
     fn floats<const N: usize>(&mut self, data: &[[f32; N]], bounds: bool) -> usize {
-        let bytes: Vec<u8> = data.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let mut bytes = Vec::with_capacity(data.len() * N * 4);
+        for v in data.iter().flatten() {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
         let view = self.view(&bytes, Some(ARRAY_BUFFER));
         let mut a = json!({"bufferView": view, "componentType": FLOAT, "count": data.len(), "type": format!("VEC{N}")});
         if bounds && let Some(o) = a.as_object_mut() {
@@ -611,6 +615,16 @@ impl Look {
     }
 }
 
+/// The images of a pattern. This crate is compiled for speed in the browser, that of the patterns for size:
+/// what runs for every pixel is compiled where it is called (`#[inline]`), so it is called here.
+pub fn bake_pattern(m: &Material3d, pixels: u32) -> Baked {
+    let mut b = Baking::new(m, pixels);
+    while !b.rows(64) {
+        bidcad_scene::alive::alive();
+    }
+    b.finish()
+}
+
 impl Picture {
     /// The smaller of PNG, for images of few colours, and JPEG, for grain and noise.
     fn new(img: &Image, keep: Keep) -> Option<Picture> {
@@ -622,9 +636,15 @@ impl Picture {
         if pixels.iter().all(|p| p == first) {
             return Some(Picture::Plain(*first));
         }
-        let png = super::png::palette(img).and_then(|_| img.to_png());
+        // Grain of few colours is far smaller as JPEG: a part of it says so, and saves the whole PNG.
+        let few = super::png::palette(img).is_some();
+        let guess = if few { super::png::guess(img) } else { usize::MAX };
+        let mut png = if few && guess < pixels.len() / 8 { img.to_png() } else { None };
         let small = png.as_ref().is_some_and(|p| p.len() < pixels.len() / 16);
         let jpeg = if small { None } else { jpeg::encode(img, keep, QUALITY) };
+        if few && png.is_none() && jpeg.as_ref().is_none_or(|j| guess / 2 < j.len()) {
+            png = img.to_png();
+        }
         // Rough ground and gravel are noise in every pixel: nobody sees finer steps of it.
         let jpeg = match jpeg {
             Some(j) if j.len() > pixels.len() * 3 / 4 => jpeg::encode(img, keep, NOISY),
