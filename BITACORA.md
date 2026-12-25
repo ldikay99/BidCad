@@ -18,6 +18,16 @@
 
 ## 2026-12-24
 
+### 2026-12-24 20:57 -05 — Design of the web written (ADR-0009, proposed); rules R-75 to R-79
+- **What changed:** ADR-0009 is in the repository as a proposal and under security review. The owner decided: no refunds, the owner of a company sees everything of the company and everybody else only their own, no use without a place, one source of permissions for server and interface, no switch against the AI.
+- **Files:** docs/adr/0009-web-accounts-sessions-and-ai.md, REGLAS.md, plan.md, TAREAS.md
+- **Commits:** 9 docs commits of this evening
+- **Gate:** n/a
+- **Push:** with this entry
+- **Agents/models:** software-architect (opus), security-auditor (opus), orchestrator (opus)
+- **Cleanup:** worktree of P15.1 removed
+- **Notes:** Open: verification code before or after the opening; legal name of the company and its bank.
+
 ### 2026-12-24 20:51 -05 — The licences of libraries get one small place (R-74)
 - **What changed:** The owner first refused a page of notices (R-73) and then allowed the licences of libraries to be mentioned in a small place nobody runs into. DWG files can therefore be opened in the browser if the library works there. Task P15.18 added.
 - **Files:** REGLAS.md, plan.md, TAREAS.md

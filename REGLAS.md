@@ -127,6 +127,11 @@
 - **R-72** · 2026-12-24 · **Connecting an AI must be easy to understand for somebody who is not technical**: copy an address, paste it in the AI, log in, allow. No technical words on those screens.
 - **R-73** · 2026-12-24 · **No page of licence notices in BidCad; BidCad is not open source.** R-25 stands without exception. Consequence: a library whose licence asks for a notice when it is handed out is not sent to browsers, so DWG files are opened by the server. (original: "no, BidCad no es de código libre") SUPERSEDED by R-74 (2026-12-24).
 - **R-74** · 2026-12-24 · **The licences of the libraries are mentioned in the small places nobody runs into**, to avoid legal trouble. Nowhere else: not on the main screens, plans, prints, PDFs, pictures or videos. BidCad itself stays closed and the owner's own product. (original: "las ponemos en las partes chicas, las que nadie ve, para tener la mención y evitar problemas")
+- **R-75** · 2026-12-24 · **No refunds**: the month, the quarter or the year that was paid is used up to its end. This is said clearly before paying and in the terms.
+- **R-76** · 2026-12-24 · **In a company, the owner sees the drawings of all their people; everybody else sees only their own.** Nothing is mixed: changing something in the address of the page never shows what belongs to a colleague, another company or another person. The owner sees nothing of anybody outside the company.
+- **R-77** · 2026-12-24 · **Without a place, BidCad does not work**, also for the owner of a company: the account and the people can be there, but nothing is shown and nothing can be used until a place is bought and assigned.
+- **R-78** · 2026-12-24 · **Roles, permissions and what each one sees are the same in the interface and in the server**, from one source, so that they never disagree.
+- **R-79** · 2026-12-24 · **A company cannot switch off the AI of its people**: it is a main part of BidCad.
 
 ## Derived operating rules (from the above, binding)
 

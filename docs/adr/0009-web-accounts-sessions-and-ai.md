@@ -481,6 +481,8 @@ A program of our own would really be better at one thing: a key that cannot be c
 
 ### 6. Companies
 
+> **To be changed (owner, 2026-12-24, R-75 to R-79), together with the results of the security review:** the owner of a company sees all its drawings, everybody else (administrators too) only their own, also at the level of the database; whoever has no seat sees and opens nothing, the owner included, except people, seats and payment; one table of permissions feeds server and interface; no refunds; no switch against the AI. The table below still shows the earlier design.
+
 | | Owner | Administrator | Member |
 |---|---|---|---|
 | Open and edit the company's drawings, with a seat | yes | yes | yes |
