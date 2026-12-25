@@ -119,6 +119,15 @@ fn dxf_name(title: &str) -> String {
     }
 }
 
+/// The fields of an object, a dimension's measurement as it is now and not as the file said it once.
+fn fields(d: &bidcad_engine::doc::Drawing, k: &bidcad_engine::doc::EntityKind) -> Value {
+    let mut v = serde_json::to_value(k).unwrap_or(Value::Null);
+    if let (bidcad_engine::doc::EntityKind::Dimension(dm), Some(o)) = (k, v.as_object_mut()) {
+        o.insert("measurement".into(), bidcad_engine::render::measured_in(d, dm).into());
+    }
+    v
+}
+
 fn mime(name: &str) -> &'static str {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".dwg") { "image/vnd.dwg" } else { "image/vnd.dxf" }
@@ -1195,7 +1204,7 @@ impl<R: Renderer> Facade<R> {
                     ltscale: c.ltscale,
                     rgb: Some(rgb.clone()),
                     transparency: Some(p::colors::transparency(&c.transparency)),
-                    fields: serde_json::to_value(&e.kind).unwrap_or(Value::Null),
+                    fields: fields(d, &e.kind),
                 });
             }
         }

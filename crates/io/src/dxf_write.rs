@@ -921,8 +921,9 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
                 DimKind::ArcLength => 1,
             };
             w.i(70, ty | 32 | if dm.user_text_pos { 128 } else { 0 });
-            // The actual measurement (read-only in DXF): LISP's entget shows it.
-            w.f(42, g.measurement);
+            // The measurement (read-only in DXF), lengths times the style's factor as they are shown: LISP's
+            // entget shows it.
+            w.f(42, bidcad_render::measured(&g, dm, &style));
             if !dm.text.is_empty() {
                 w.s(1, &dm.text);
             }
@@ -1022,6 +1023,12 @@ fn entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper: bool, cx: &Ctx
                     w.f(145, 0.0);
                     if let Some(h) = cell.and_then(|x| x.text_height).filter(|h| h.is_finite() && *h > 0.0) {
                         w.f(140, h);
+                    }
+                    if let Some(value) = cell.filter(|_| cx.target >= Version::R2007).and_then(crate::dxf_table::cell_value) {
+                        w.s(301, "CELL_VALUE");
+                        w.t.extend(value);
+                        w.s(304, "ACVALUE_END");
+                        continue;
                     }
                     // Long text: 250-character code-2 chunks, the rest in code 1.
                     let chars: Vec<char> = cell.map(|x| x.text.chars().collect()).unwrap_or_default();

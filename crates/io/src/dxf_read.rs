@@ -178,7 +178,12 @@ fn mtext_from(tags: &[Tag], c: &Common) -> MText {
     }
 }
 
-fn text_from(t: &T) -> Text {
+/// The group with the vertical alignment of a TEXT, and that of an ATTRIB or ATTDEF, where 73 is the
+/// length of a field (DXF Reference).
+const TEXT_VERTICAL: i32 = 73;
+const ATTRIB_VERTICAL: i32 = 74;
+
+fn text_from(t: &T, vertical: i32) -> Text {
     let h = match t.i(72).unwrap_or(0) {
         1 => HAlign::Center,
         2 => HAlign::Right,
@@ -187,7 +192,7 @@ fn text_from(t: &T) -> Text {
         5 => HAlign::Fit,
         _ => HAlign::Left,
     };
-    let v = match t.i(73).or_else(|| t.i(74)).unwrap_or(0) {
+    let v = match t.i(vertical).unwrap_or(0) {
         1 => VAlign::Bottom,
         2 => VAlign::Middle,
         3 => VAlign::Top,
@@ -361,14 +366,14 @@ fn entity(kind: &str, tags: &[Tag]) -> Option<(Common, EntityKind)> {
         "HELIX" => EntityKind::Helix(helix(tags)),
         "RAY" => EntityKind::Ray(RayLine { base: t.p(10), dir: t.p(11) }),
         "XLINE" => EntityKind::XLine(RayLine { base: t.p(10), dir: t.p(11) }),
-        "TEXT" => EntityKind::Text(text_from(&t)),
+        "TEXT" => EntityKind::Text(text_from(&t, TEXT_VERTICAL)),
         "MTEXT" => EntityKind::MText(mtext_from(tags, &c)),
         "ATTDEF" => {
             // A multiline definition has its text as embedded MTEXT after its own groups.
             let (own, embedded) = split_embedded(tags);
             let multiline = multiline_attrib(embedded, &c);
             let own = T(own);
-            let mut text = text_from(&own);
+            let mut text = text_from(&own, ATTRIB_VERTICAL);
             if let Some(m) = &multiline {
                 text.value.clone_from(&m.read_as);
             }
@@ -481,7 +486,7 @@ fn entity(kind: &str, tags: &[Tag]) -> Option<(Common, EntityKind)> {
             center: t.p(10),
             width: t.fd(40, 1.0),
             height: t.fd(41, 1.0),
-            view_center: Vec2::new(t.fd(12, 0.0), t.fd(22, 0.0)),
+            view_center: view_center(&t),
             view_height: t.fd(45, 1.0),
             id: t.i(69).unwrap_or(0) as u32,
             locked: t.i(90).unwrap_or(0) & 16384 != 0,
@@ -519,6 +524,16 @@ fn entity(kind: &str, tags: &[Tag]) -> Option<(Common, EntityKind)> {
         other => unknown(other, tags),
     };
     Some((c, k))
+}
+
+/// The point of the plan in the middle of a viewport. Its centre (12) counts from the target (17) along the
+/// axes of the view, which looks along 16 and is turned by 51.
+fn view_center(t: &T) -> Vec2 {
+    let looks = if t.f(36).is_some() || t.f(16).is_some() || t.f(26).is_some() { t.p(16) } else { Vec3::Z };
+    let c = Vec2::new(t.fd(12, 0.0), t.fd(22, 0.0));
+    let turn = Vec2::from_angle(-t.fd(51, 0.0).to_radians());
+    let c = Vec2::new(c.x * turn.x - c.y * turn.y, c.x * turn.y + c.y * turn.x);
+    (t.p(17) + ocs_n(looks, c.to3(0.0))).xy()
 }
 
 /// A record of a type BidCad doesn't model, kept as it is.
@@ -565,8 +580,7 @@ fn acad_table(tags: &[Tag]) -> Table {
         let cell = body.get(i..end).unwrap_or(&[]);
         i = end;
         let c = T(cell);
-        let mut text: String = cell.iter().filter(|x| x.code == 2 || x.code == 3).map(Tag::str).collect();
-        text.push_str(&c.s(1).unwrap_or_default());
+        let (text, value) = crate::dxf_table::cell_content(cell);
         let span = |code: i32| c.i(code).and_then(|v| u32::try_from(v).ok());
         // A merge starts at the cell whose span (rows 176, columns 175) is more than one cell.
         // Its own merged flag (173) varies by writer: BidCad sets it, while conventional
@@ -586,7 +600,7 @@ fn acad_table(tags: &[Tag]) -> Table {
                 _ => {}
             }
         }
-        flat.push(TableCell { text, merged, text_height, ..TableCell::default() });
+        flat.push(TableCell { text, merged, text_height, value, ..TableCell::default() });
     }
     flat.resize(rows * cols, TableCell::default());
     let cells: Vec<Vec<TableCell>> = if cols == 0 { vec![Vec::new(); rows] } else { flat.chunks(cols).map(<[TableCell]>::to_vec).collect() };
@@ -1294,7 +1308,7 @@ fn parse_entities(recs: &[(String, &[Tag])], d: &mut Drawing, rx: &mut Rx, skipp
                             let (own, embedded) = split_embedded(t2);
                             let multiline = multiline_attrib(embedded, &common(&tt));
                             let own = T(own);
-                            let mut text = text_from(&own);
+                            let mut text = text_from(&own, ATTRIB_VERTICAL);
                             if let Some(m) = &multiline {
                                 text.value.clone_from(&m.read_as);
                             }

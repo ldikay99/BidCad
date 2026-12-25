@@ -927,6 +927,10 @@ pub struct TableCell {
     /// `None`: its cell style's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_height: Option<f64>,
+    /// What the cell of a file holds when that is not just its text (a number, a date, a format), as
+    /// the DXF groups between 301 and 304. It counts only while `text` is what these groups show.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub value: Vec<RawTag>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

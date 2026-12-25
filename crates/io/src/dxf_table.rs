@@ -8,7 +8,7 @@
 //! row and cell styles and the formulas go into BidCad xdata (`TABLEX`, JSON).
 
 use bidcad_color::Color;
-use bidcad_doc::{CellBorder, CellStyle, DataLink, Lineweight, MAX_CELL_STYLES, MAX_TABLE_PARTS, Table, TableBreak, TableStyle};
+use bidcad_doc::{CellBorder, CellStyle, DataLink, Lineweight, MAX_CELL_STYLES, MAX_TABLE_PARTS, RawTag, Table, TableBreak, TableCell, TableStyle};
 use bidcad_dxf::Tag;
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +55,57 @@ fn payload(tags: &[Tag], marker: &str) -> Option<String> {
         out.push_str(&s);
     }
     Some(out)
+}
+
+/// Most groups kept of what a cell holds: a value has about ten, a long text one for every 250 letters.
+const MAX_VALUE_GROUPS: usize = 4096;
+
+/// The text of a cell that is one: 250-letter pieces (2, some programs write 3), then the last (1).
+fn typed(groups: &[Tag]) -> String {
+    let pieces = groups.iter().filter(|t| matches!(t.code, 2 | 3));
+    pieces.chain(groups.iter().find(|t| t.code == 1)).map(Tag::str).collect()
+}
+
+/// The text shown for what the groups of a value block say: 302, how the file writes the value.
+fn shown(block: &[Tag]) -> String {
+    let get = |code: i32| block.iter().find(|t| t.code == code);
+    let text = typed(block);
+    let written = get(302).map(Tag::str).unwrap_or_default();
+    // A long text can be cut short there.
+    if !written.is_empty() && written.chars().count() >= text.chars().count() {
+        return written;
+    }
+    let empty = get(93).is_some_and(|t| t.i64() & 1 != 0);
+    // A number nobody says how to write: as it is.
+    match get(90).map(Tag::i64) {
+        Some(1) if text.is_empty() && !empty => get(91).map(|t| t.i64().to_string()).unwrap_or_default(),
+        Some(2) if text.is_empty() && !empty => {
+            get(140).map(Tag::f64).filter(|v| v.is_finite() && v.abs() < 1e15).map(|v| v.to_string()).unwrap_or_default()
+        }
+        _ => text,
+    }
+}
+
+/// Text and value of a cell from the groups of its record. Files from 2007 on say in a block between
+/// 301 and 304 what the cell holds: a text, a number, a date.
+pub(crate) fn cell_content(cell: &[Tag]) -> (String, Vec<RawTag>) {
+    let Some(start) = cell.iter().position(|t| t.code == 301) else { return (typed(cell), Vec::new()) };
+    let block = cell.get(start + 1..).unwrap_or(&[]);
+    let block = block.get(..block.iter().position(|t| t.code == 304).unwrap_or(block.len())).unwrap_or(&[]);
+    let kind = block.iter().find(|t| t.code == 90).map_or(0, Tag::i64);
+    let formatted = block.iter().any(|t| t.code == 300 && !t.str().is_empty());
+    let keep = (formatted || !matches!(kind, 0 | 4)) && block.len() <= MAX_VALUE_GROUPS;
+    (shown(block), if keep { block.iter().map(crate::dxf_raw::raw).collect() } else { Vec::new() })
+}
+
+/// The groups that say what a cell holds, `None` when it holds the text it shows: it always did, or
+/// somebody wrote another one.
+pub(crate) fn cell_value(cell: &TableCell) -> Option<Vec<Tag>> {
+    if cell.value.is_empty() || cell.formula.is_some() {
+        return None;
+    }
+    let block: Vec<Tag> = cell.value.iter().map(crate::dxf_raw::tag).collect();
+    (shown(&block) == cell.text).then_some(block)
 }
 
 #[derive(Serialize, Deserialize)]
