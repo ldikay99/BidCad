@@ -220,7 +220,9 @@ fn pictures_are_made_by_the_host() {
         (json!({ "camera": { "from": [0, 0, 0] } }), "`to`"),
         (json!({ "camera": { "from": [0, 0, 0], "to": [0, 0, 0] } }), "away"),
         (json!({ "width": 1e9 }), "`width`"),
-        (json!({ "width": 8000, "height": 8000 }), "too large"),
+        (json!({ "width": 16_000, "height": 16_000 }), "too large"),
+        // One side alone keeps the shape: the other is not cut off either.
+        (json!({ "height": 16_000 }), "28444 x 16000 pixels is too large"),
         (json!({ "samples": 0 }), "`samples`"),
         (json!({ "format": "exe" }), "png"),
         (json!({ "path": "picture.jpg" }), ".png"),
