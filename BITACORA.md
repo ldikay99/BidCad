@@ -18,6 +18,16 @@
 
 ## 2026-12-25
 
+### 2026-12-25 09:29 -05 — Engine 24: handles to move, turn and size; angles say the right number
+- **What changed:** P11.53: what is selected (furniture, walls, doors, lamps, cameras and their targets, stops of a tour, the plan) is moved, turned and sized with a handle, with mouse, finger or typed numbers, magnets and a copy; what a camera sees is shown while it is moved; the card 'Preparing the 3D view' stays until the model is drawn. P11.53b: what is typed right after a pull is no longer lost. P15.14f: an angle between two lines is the one its arc is in (270 was shown for 90), on drawings of others and on those made here. P11.45b: long commands tell how far they are and stop. P15.5a: every step leaves a record that can be played again. An angle with ends far outside of any drawing no longer stops the program.
+- **Files:** crates/render-gpu/src/handle, wasm, engine, render, protocol, scene, doc, mcp; packages/workbench (canvas, three), engine-client, i18n; e2e; docs/adr 0009 and 0011
+- **Commits:** main brought to 60f78d87
+- **Gate:** no full gate; affected parts: 2,364 of 2,365 Rust tests (a film test got no image in 50 s while every film test of that run stood still; three repetitions 42 of 42 in 1 to 2 s, cause not found, watched in the final suite), 916 of 916 after the angles, 37 of 37 with the test hooks (recovery, stopping, lost device), 152 browser tests on Chromium each green on the delivered page or on the same engine before a change of the page, 112 of 112 engine-client, 347 of 347 workbench, types, biome, layers, branding, generated types clean. Not run: qa1, qa2, Firefox, Safari
+- **Push:** pushed to origin/main
+- **Agents/models:** gpu-renderer-engineer (opus), wasm-bridge-engineer (opus), rust-core-engineer (opus), file-formats-engineer (opus), orchestrator (opus)
+- **Cleanup:** worktrees of P11.45b, P15.5a and P11.53 removed after the live check
+- **Notes:** Known: the measurement in the properties of a dimension is the old number of the file, or 0 for one drawn here (corrected in af58b158, comes with the DWG work); dimensions on a wall are measured flat until the same commit. Dragging a large box in Times Square runs at 30 images a second because every node is sent to the card again.
+
 ### 2026-12-25 07:17 -05 — Engine 23: exports as chosen, large pictures in parts, films twice as fast
 - **What changed:** P15.24: an export keeps the size, the dpi, the kind of file and the depth that were chosen, or says before the start that it cannot; 11 silent changes corrected; pictures up to 150 million pixels are made in parts, equal bit for bit to one piece (24 x 36 in at 300 dpi made in the browser), and carry their dpi. P11.45: a tour of a building is made two to three times faster and the parts that move in a realistic film move on the card without packing the scene anew. P11.46: the first picture of a new device on one OpenGL driver is whole (pictures and films outside the browser). P15.23a: the history of a drawing measured with its final form.
 - **Files:** crates/raytrace, raytrace-gpu, film, scene, wasm-render, wasm-trace, io, render, engine, mcp; packages/engine-client, workbench, i18n; docs/architecture/storage-figures.md; xtask size limits
