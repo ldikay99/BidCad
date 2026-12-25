@@ -9,6 +9,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# A database of its own for each test, with the real roles. For tests of the server crates only.
+testing = []
+
 # Of our own crates only bidcad-web-protocol, never one that carries the engine (R-90, ADR-0009 §8.5).
 [dependencies]
 bidcad-web-protocol = { workspace = true }
@@ -29,11 +33,11 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+bidcad-server-core = { path = ".", features = ["testing"] }
 proptest = { workspace = true }
 
 # Declared by the frame (P15.2a) so that the pieces need not touch this file. Whoever uses one takes it out here.
 [package.metadata.cargo-machete]
 ignored = [
-    "bidcad-web-protocol", "bytes", "futures-util", "hmac", "proptest", "rand", "serde", "serde_json",
-    "sha2", "sqlx", "subtle", "thiserror", "time", "tokio", "tokio-util", "tracing", "uuid",
+    "bidcad-web-protocol", "bytes", "futures-util", "hmac", "proptest", "rand", "subtle", "time", "tokio-util", "tracing",
 ]

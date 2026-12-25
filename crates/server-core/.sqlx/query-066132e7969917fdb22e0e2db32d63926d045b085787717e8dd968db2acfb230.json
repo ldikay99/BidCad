@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select status, relation, seat, action from bidcad.drawing_rights",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bidcad.drawing_rights",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "relation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bidcad.drawing_rights",
+            "name": "relation"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "seat",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "bidcad.drawing_rights",
+            "name": "seat"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "action",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bidcad.drawing_rights",
+            "name": "action"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "066132e7969917fdb22e0e2db32d63926d045b085787717e8dd968db2acfb230"
+}
