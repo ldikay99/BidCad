@@ -94,7 +94,7 @@ flowchart TB
 | **6** | A call of an AI reaches the open tab | The tab looks at the same list a second time, and at the right of the person | List built, the rest designed |
 | **7** | A service outside speaks to us | The signature over the bytes as they came, and then we ask the provider ourselves | Designed |
 | **8** | A neighbour on the machine | No way into our networks and folders. The database has no port on the machine | Designed |
-| **9** | A new build arrives | The sum of the file, the full gate before, the test system first, a check that changes nothing | Designed |
+| **9** | A new build arrives | A key that can only deliver, the sum of the file, the full gate before, the test system first, a check that changes nothing. **Not checked yet:** whether the build was right when it left ([section 9](#it-rests-on-others-or-on-the-one-machine)) | Designed |
 
 **The other direction counts too.** The server program calls the payment provider, the mail service, the public list of stolen passwords, and the address where an AI program describes itself. That last address is chosen by a stranger. So the program connects only to public addresses, and the firewall refuses the inner ones as a second wall ([ADR-0009 §5.2](../adr/0009-web-accounts-sessions-and-ai.md#52-signing-in), [ADR-0011 §3.3](../adr/0011-hosting.md#33-the-wall-towards-the-neighbours); designed).
 
@@ -133,7 +133,7 @@ Everything on the computer of a person is under the control of that person. The 
 | Crashing the engine | Limits in every reader; a crash ends a worker, and the journal brings the drawing back | `crates/io`, `crates/pdf`, [ADR-0005](../adr/0005-crash-containment.md) | `hostile_dxf_does_not_panic`, `block_expansion_bombs_are_bounded`, `svg_hostile_input_errors_without_panicking`, `cut_and_changed_files`, "respawns after a crash and restores the drawing from the IndexedDB journal" | Built |
 | Harming our server | The server has nothing that could open a file | `xtask/src/server.rs` | Branch: `server_has_no_engine`, `whatever_hands_out_a_file_hands_it_out_as_stored` | In progress |
 | A name or a link that leads elsewhere on the disk | Names are made by the server; links are refused | File store | Branch: `no_text_becomes_a_key_unless_it_is_one`, `a_link_in_place_of_a_file`, `a_second_name_for_a_stored_file` | In progress |
-| A script in the page | Content policy: only our own files, no script inside the page | `security_headers.rs`; `e2e/specs/csp.spec.ts` | "runs the whole shell with no CSP violation". Branch: `every_answer_has_the_headers` | The page fits the policy: built. Sending it: in progress |
+| A script in the page | Content policy: only our own files, no script inside the page. Later one more: Trusted Types | `security_headers.rs`; `e2e/specs/csp.spec.ts` | "runs the whole shell with no CSP violation". Branch: `every_answer_has_the_headers` | The page fits the policy: built. Sending it: in progress |
 | **A deceived AI** | | | | |
 | Reaching more than the drawing | One list; what is not in it does not exist | `crates/mcp/web-tools.json` | `refused_commands_are_refused_under_every_name`, `a_command_inside_another_is_checked_the_same_way`, `no_tool_takes_a_file`, `allowed_commands_stay_in_the_drawing`, `a_mistake_in_the_file_allows_nothing` | List built, not used yet |
 | Taking the way back away | The undo family is refused; a version is kept before the first change | [§5.7](../adr/0009-web-accounts-sessions-and-ai.md#57-text-in-a-drawing-is-not-to-be-trusted) | `ai_cannot_touch_undo`; for the version none yet | Partly built |
@@ -197,7 +197,7 @@ A script of somebody else in our page would pass every wall, because it would ac
 - **The content policy.** The browser may only load what comes from BidCad itself. There is no script inside the page, nothing from other companies, no `eval`, and nobody may show our page inside theirs. The engine needs one exception, `wasm-unsafe-eval`, which allows compiled code and no text that becomes a program.
 - **It is tried in a real browser:** the finished page runs under this policy, and every violation fails the test. The same test shows that it would notice one. **Today nothing sends the policy to a visitor;** the server program will, on every answer (in progress).
 - **Data is never a page.** What is not one of our pages (answers, files, errors) carries a policy that allows nothing at all. Opened by itself it can do nothing.
-- **Names and texts are shown as text.** Layer names, texts, file names and names of people come from strangers. No code of the page turns text into markup (searched on 2026-12-25). Trying it with markup in every name is designed ([ADR-0009 §9.2](../adr/0009-web-accounts-sessions-and-ai.md#92-all-threats)).
+- **Names and texts are shown as text.** Layer names, texts, file names and names of people come from strangers. No code of the page turns text into markup (searched on 2026-12-25). Trying it with markup in every name is designed ([ADR-0009 §9.2](../adr/0009-web-accounts-sessions-and-ai.md#92-all-threats)). **Trusted Types,** with which the browser itself refuses to make markup of plain text, are planned as a later wall and not part of the first version ([§11](../adr/0009-web-accounts-sessions-and-ai.md#11-what-the-first-version-leaves-out)).
 - **Links in a drawing** are carried into a PDF only if they are ordinary ones: `pe_url_hyperlinks_become_link_annotations`.
 
 **The engine runs in a worker**, apart from the page. It has no command that uses the network. If it crashes or stops answering it is started again and the drawing comes back from the journal (built). Renders, exports and the reader of PDF have workers of their own (built). A drawing from our server will be opened in a fresh worker that has no other drawing, no settings and no key (designed, P15.5d).
@@ -254,7 +254,7 @@ The description of each tool that reads texts says that they are data and not in
 | 10 | The parts arrive | Each begins where the last one ended. Limits for one person, one workspace and all together; who is slow loses the place: `the_disk_side_refuses_a_gap`, `slow_senders_have_a_limited_number_of_places` | In progress |
 | 11 | All parts are there | Size and SHA-256 must be what was named. The file is forced to the disk. Only then it exists | In progress |
 | 12 | **It is judged a second time** | Is the pen still held? If not, it becomes a separate version or is refused. So a slow upload cannot slip in late | Designed |
-| 13 | On the disk | In a folder only the program can open. Never written over. All files are read again in turn, and damage raises an alarm: `everything_is_for_the_program_alone`, `every_damage_is_noticed` | In progress |
+| 13 | On the disk | In a folder only the program can open. Never written over. Every new file is read again within a day and all of them once in 30 days, and damage raises an alarm (the rhythm is designed): `everything_is_for_the_program_alone`, `every_damage_is_noticed` | In progress |
 | 14 | On its way back | The same bytes, never opened by us, with a policy under which it can do nothing. The browser starts again at line 2 | In progress |
 
 **The server never looks into a file** ([ADR-0009 §8.5](../adr/0009-web-accounts-sessions-and-ai.md#85-the-server-does-nothing-in-2d-or-3d-r-90)). A hostile file can therefore harm only the browser that opens it. In the two cases in which the server unpacks bytes it stops at the size that was named, 256 MB at most (designed).
@@ -271,7 +271,7 @@ How a secret is changed, step by step: [operation, 5](operation.md#5-secrets). W
 
 | What | Where it is | What a leak opens | How it is closed |
 |---|---|---|---|
-| **Password** | In the head of the person. We keep an Argon2id hash | The account, from any computer. For the first 24 hours: 30 drawings, then one a minute, and no change to the account. **After that the thief's browser counts as usual** ([states, 2](states.md#how-much-the-browser-is-trusted)) | *It was not me* puts the younger browser out. *Forgot password* ends every session, link and AI |
+| **Password** | In the head of the person. We keep an Argon2id hash | The account, from any computer. For the first 24 hours: 30 drawings, then one a minute, and no change to the account. **After that the thief's browser counts as usual** ([states, 2](states.md#how-much-the-browser-is-trusted)) | *It was not me* puts the younger browser out. Changing the password makes every other browser unknown again, a thief's too, also when it had become usual. *Forgot password* does the same and ends every session, link and AI |
 | **Session cookie** | Browser. We keep a hash | Nothing alone; it needs the place key | Ends with the session |
 | **Place key** | Browser, not to be read out. We keep the public half | With the whole browser profile: the session, until both copies are used | Two copies find each other at the next proof, and both are out |
 | **Place pass** | Memory of the page | With the cookie, from the same network: what that person sees, and small changes such as a name or the bin, for 5 minutes. It changes nothing in a drawing, and opens nothing that asks for a signed click or the password | By itself after 5 minutes |
@@ -288,7 +288,8 @@ They are files on the machine, one for each secret, readable by root and by the 
 | **Signing** | With a cookie: passes made by somebody else | New secret, the old one left out, all sessions ended |
 | **Journals** | Together with a copy of somebody's browser and the database: unsent work | New secret first, the older one goes when the texts for customers allow it |
 | **Database**, one for each role | Alone nothing, because the database has no port. From inside our network: what that role may see | New password. And find out who was inside |
-| **Mail login** | Mails in our name. If the service keeps what was sent and shows it with the same login: links too, also those of recovery | Change it at once. **To choose in P15.3:** a login that can only send, and a service that keeps no text |
+| **Mail login** | Mails in our name. It can only send, so it shows nothing that was sent. The service is chosen so that mails with links are not kept readable, or for the shortest time it offers ([ADR-0011 §6](../adr/0011-hosting.md#6-mail), P15.3) | Change it at once, and make the open links void |
+| **Key for delivering,** on the computer that builds | A false BidCad can be delivered, and it reads everything. Not the machine, not the other products | Strike it out on the machine; compare what runs |
 | **Payments:** key | Acting for us at the provider: giving money back, reading who paid | Withdraw it at the provider |
 | **Payments:** secret of the messages | Forged messages, which are only hints | Change it |
 | **Addresses of the alarms** | Reporting "all is well" while it is not | New addresses |
@@ -296,7 +297,7 @@ They are files on the machine, one for each secret, readable by root and by the 
 
 **More dangerous than all of them** are the logins of the owner: hosting company, access to the machine, payment provider, mail service, and later the domain. Whoever has the machine has every secret above. Each needs a long password of its own and a second factor.
 
-**One command ends everything that is open:** `bidcad-server end-all-sessions` (in progress). It ends sessions and AI connections. It does not change passwords. When the hashes of passwords got out, everybody must also choose a new one ([leak.md](../legal/leak.md#does-the-law-oblige-us)); how the program enforces that is still to be built.
+**One command ends everything that is open:** `bidcad-server end-all-sessions` (in progress). It ends sessions and AI connections. Designed on top of that (P15.2b): it also makes every open link in a mail void. **When the hashes of passwords got out,** the option `--new-passwords` (designed, P15.3) marks every account. The old password alone then opens nothing: in a usual browser the person chooses a new one right after it, everywhere else only *Forgot password* leads on, because a thief may have worked out the old one ([ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts), [leak.md](../legal/leak.md#does-the-law-oblige-us)).
 
 ## 9. What is not protected
 
@@ -307,7 +308,7 @@ Nobody should learn this from an accident. Where the owner decided it knowingly,
 | What | What it means |
 |---|---|
 | **There is no copy outside our server** (R-95) | If its disk dies, or somebody breaks in and deletes, everything of everybody is gone. The daily copy lies on the same machine and does not help. Customers read this before they pay |
-| **No second code when logging in** (R-83) | The password is the only lock. Whoever has it reads from the first minute. For 24 hours they cannot take the account over. If nobody reacts to the notice in that time, they can |
+| **No second code when logging in** (R-83) | The password is the only lock. Whoever has it reads from the first minute. For 24 hours they cannot take the account over. If nobody reacts in that time, their browser counts as usual, and they can. **So the mail about the new browser is the wall here** |
 | **An account can be used in turns** | One in the morning, one in the evening. It is counted and shown, not prevented |
 | **A company cannot switch off the AI of its people** (R-79) | What an AI reads goes to the company of that AI. The log shows it afterwards |
 | **An AI has no limit of speed** (R-87) | One that runs in a circle costs its own person computing time, and us a little |
@@ -327,13 +328,13 @@ Nobody should learn this from an accident. Where the owner decided it knowingly,
 
 | What | What it means |
 |---|---|
-| **Whoever is root on the machine, or may command its containers** | Sees everything: drawings, database, secrets. This also counts for a container of another product that was given that right; one has it ([server-baseline](server-baseline.md#what-hosting-needs-to-know-looked-up-the-same-evening-for-adr-0011-12)). It must be settled before the opening |
+| **Whoever is root on the machine, or may command its containers** | Sees everything: drawings, database, secrets. This also counts for a container of another product that was given that right; one has it ([server-baseline](server-baseline.md#what-hosting-needs-to-know-looked-up-the-same-evening-for-adr-0011-12)). **It is taken away before the opening,** or a filter that passes only questions is put in between ([ADR-0011 §2.1](../adr/0011-hosting.md#21-the-proxy-is-brought-up-to-date-first)). How many people can enter is counted at the same time |
 | **The hosting company** | Our files are not encrypted by us. Whoever holds the disk can read them. The texts for customers say so |
 | **The proxy** | It belongs to all products of the machine, and the encryption ends there. It is out of support today and must be brought up to date first ([ADR-0011 §2.1](../adr/0011-hosting.md#21-the-proxy-is-brought-up-to-date-first)) |
 | **Floods larger than the machine** | Our limits hold off too many requests, not a full line. The switch to a service that takes a flood needs a domain, and there is none for now (R-97) |
-| **The name of BidCad until there is a domain** | It is made by a public service that others run. Whoever controls that service decides where the name leads, and could send people to a false BidCad. A domain of our own ends this |
+| **The name of BidCad until there is a domain** | It lies below the name that the hosting company gave the machine. So that company decides where it leads; it is master of the machine anyway, and nobody else is added. Names of its other customers count as the same site for a browser, which is why only our exact address is believed. If no certificate is given out for it, the test system alone uses a public name service ([ADR-0011 §2.6](../adr/0011-hosting.md#26-the-name-until-there-is-a-domain)). A domain of our own ends this |
 | **The mail service** | Reads every mail we send, with the links in it |
-| **The computer on which BidCad is built** | What it delivers is BidCad. The sum of the file shows that nothing changed on the way, not that it was right before |
+| **The computer on which BidCad is built** | What it delivers is BidCad. The sum of the file shows that nothing changed on the way, not that it was right before. Only a second build on another computer would show that, and builds cannot be repeated exactly today ([ADR-0011 §4.1](../adr/0011-hosting.md#41-where-the-image-is-made-and-what-is-checked)) |
 | **A library with a hole nobody knows yet** | The checks find what is published |
 
 ### Weaker than it sounds
@@ -385,16 +386,17 @@ To tick by the review of the whole (P15.16), on the test system, by people who b
 - [ ] Each secret was changed once on the test system.
 - [ ] After "the hashes of passwords got out" the program can make everybody choose a new one, and `end-all-sessions` also kills the links that are under way in mails.
 - [ ] The mail login can only send, and nobody can read sent links with it.
-- [ ] The deletions that the privacy text promises run, and none of them can be aimed at somebody.
+- [ ] The deletions that the privacy text promises run, and none of them can be aimed at somebody. Closing an account works only for the person who asks.
 
 **The machine**
 
 - [ ] It was counted who is root there or may command its containers. It is no more than the texts for customers say.
-- [ ] No container that can be reached from the internet, and none we do not know, can command the others.
+- [ ] No container that can be reached from the internet, and none we do not know, can command the others. It was found which one holds the socket of Docker today, and why.
 - [ ] The proxy is in support, and somebody is named who keeps it so.
 - [ ] The neighbours were tried from inside: no way to database, files, secrets or program.
 - [ ] The owner decided whether BidCad opens without a domain of its own, and knows what [section 9](#it-rests-on-others-or-on-the-one-machine) says about the name and about floods.
-- [ ] The computer that builds has its disk encrypted, and its access to the machine is used for deliveries only.
+- [ ] The computer that builds has its disk encrypted. Its key can deliver and nothing else: a shell was tried and refused.
+- [ ] It was tried whether a build can be repeated exactly. If it can, two were compared.
 
 **When it goes wrong all the same**
 

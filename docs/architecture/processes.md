@@ -93,7 +93,8 @@ flowchart TB
 4. The session begins. The browser gets a cookie. The page then proves about every 4 minutes with its place key that it is still the same browser. A copied cookie alone opens nothing.
 5. A **new browser** is let in, but the person gets a mail, and a line appears at the usual place with *It was not me*. In its first 24 hours it opens 30 drawings at full speed and then one a minute, and it cannot change password or mail address, buy more seats or change anything about people.
 6. If the terms have changed and this person has to accept them, that comes before anything else. Until then they look and download ([ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions)).
-7. If an AI was connected before, BidCad asks "Go on with it?" ([8](#8-an-ai-connects)).
+7. After a leak of passwords everybody chooses a new one first: in a usual browser right after the old one, elsewhere by *Forgot password*.
+8. If an AI was connected before, BidCad asks "Go on with it?" ([8](#8-an-ai-connects)).
 
 ## 3. Log in elsewhere
 

@@ -86,7 +86,7 @@ The two disks are files of fixed size, each used as a disk. A full disk of a nei
 | **Database** | Its usual port, on the network `bidcad-data` | The program only. **No port on the machine**, no way out |
 | **Test system** | Through the proxy, under a name of its own | Everybody, because AI programs on the web connect from there. Sign-up is closed |
 
-Outgoing, the program talks to the mail service, the payment provider and the public list of stolen passwords. The firewall refuses new connections from `bidcad-edge` to private addresses and to the machine itself. **Whoever may command Docker on the machine sees everything**: no wall of BidCad holds against that ([ADR-0011 §3.3](../adr/0011-hosting.md#33-the-wall-towards-the-neighbours)).
+Outgoing, the program talks to the mail service, the payment provider, the public list of stolen passwords, and **the address where an AI program describes itself**. A stranger chooses that last address, so the program connects only to public ones, reads a small document and follows no redirect ([ADR-0009 §5.2](../adr/0009-web-accounts-sessions-and-ai.md#52-signing-in)). The firewall refuses new connections from `bidcad-edge` to private addresses and to the machine itself. **Whoever may command Docker on the machine sees everything**: no wall of BidCad holds against that ([ADR-0011 §3.3](../adr/0011-hosting.md#33-the-wall-towards-the-neighbours)). One container of the machine can today; that ends before the opening ([§2.1](../adr/0011-hosting.md#21-the-proxy-is-brought-up-to-date-first)).
 
 ### Start it
 
@@ -105,7 +105,7 @@ bash scripts/dev.sh stop --with-services
 | | Step | State and source |
 |---|---|---|
 | 1 | The open questions of [ADR-0011 §0](../adr/0011-hosting.md#0-what-needs-a-yes-first) are answered | Open, see [8](#8-what-is-still-open) |
-| 2 | One visit to the proxy, agreed with whoever runs the other products: supported version, a network for BidCad, routes from a folder | Designed, [§2.1](../adr/0011-hosting.md#21-the-proxy-is-brought-up-to-date-first) |
+| 2 | One visit to the proxy, agreed with whoever runs the other products: supported version, a network for BidCad, routes from a folder, and the socket of Docker out of reach | Designed, [§2.1](../adr/0011-hosting.md#21-the-proxy-is-brought-up-to-date-first) |
 | 3 | The share and the two disks | Designed. The script of P15.19 does this |
 | 4 | The secrets are made on the machine, one file each | Designed, [5](#5-secrets) |
 | 5 | The database is prepared by its administrator: `setup/roles.sql`, then `setup/database.sql`, then the passwords of the roles | The files are built (`crates/server-core/setup/`) |
@@ -141,9 +141,9 @@ In words: build and test, try on the test system, carry it over and compare, let
 | | Do | Check after it | If the check fails |
 |---|---|---|---|
 | 1 | Take a clean copy of the commit on `main` | The full gate in three browsers passed on it. `server_has_no_engine`, the checks for known holes | Do not deliver |
-| 2 | Build the image on the development computer | The test of the image: one program and nothing else, not root, no fixed test session, does not start with missing settings. Its number was never used before | Do not deliver |
+| 2 | Build the image on the development computer | The test of the image: one program and nothing else, not root, no fixed test session, does not start with missing settings. Its number was never used before. As soon as builds can be repeated exactly: a second one, made on another computer, has the same bytes. Today that cannot be counted on ([§4.1](../adr/0011-hosting.md#41-where-the-image-is-made-and-what-is-checked)) | Do not deliver |
 | 3 | Put it on the **test system** | The trial round there | Do not deliver |
-| 4 | Carry the image and its SHA-256 to the machine, over the existing access | The sum is right. There is room on the disk. No alarm is open | Stop. Carry it again |
+| 4 | Carry the image and its SHA-256 to the machine, with the key that can only deliver | The sum is right. There is room on the disk. No alarm is open | Stop. Carry it again |
 | 5 | Lay the new files of the page **beside** the old ones | The old files are still there | Stop. Nothing has changed for anybody |
 | 6 | `bidcad-server check` with the new program, beside the old one, without work | "Everything is ready.", and the list of planned changes of the database | Fix the setting it names. The old program works on |
 | 7 | Only if the database changes: make a copy of it, in the way of [every day](#the-daily-copy-of-the-database) | The copy is complete and the rows of each table were written down | Stop |
@@ -203,10 +203,10 @@ The server program does its background jobs itself. **When the program is down, 
 | Remove drawings from the bin | After 30 days; the bytes up to 30 days later | The disk fills, and the privacy text is broken | – |
 | Delete what is due: accounts never confirmed (30 days), closed accounts and companies, and what is older than the times of the privacy text ([N9](../legal/README.md#3-what-the-program-must-do-because-of-the-law), [process 20](processes.md#20-an-account-is-deleted)) | Every hour, in small pieces | We keep what we said we delete | – |
 | Look at how fast accounts grow; list the high use | Every 5 minutes; the list once a day | A fast growth is seen late | – |
-| Send us one mail with the figures and the lists | Once a day, same hour | We miss the lists | The mail does not come |
+| Send us one mail with the figures and the lists, and how many accounts were closed | Once a day, same hour | We miss the lists | The mail does not come |
 | Clear old action keys. **In progress** (P15.2b) | Every hour | The table grows | A warning in the server log |
 | Throw away uploads that nobody touched for 24 hours. **In progress** (P15.5e) | Every hour | Room is wasted | – |
-| Read all files and compare each with its sum. **In progress** (P15.5e) | A thirtieth each day, so all of them once in 30 days | Damage is found late | Alarm *Damaged file*, when it finds one |
+| Read all files and compare each with its sum. **In progress** (P15.5e) | Each day a thirtieth of them, so all once in 30 days, and every new one within a day | Damage is found late | Alarm *Damaged file*, when it finds one |
 
 Outside the program:
 
@@ -552,8 +552,9 @@ The program reads its settings once, at the start. So a changed file counts afte
 | **Signing** | Passes and proofs | New secret on the first line; the old one behind it, with the time until which it counts (10 minutes). Restart | Change at once, leave the old one out, `bidcad-server end-all-sessions` |
 | **Journals** | Keys of work sealed in the browsers | **Two are valid at a time.** New one on the first line, the older one behind it. Restart. At each login the page seals again with the newer one | With a copy of a browser's storage, sealed work could be opened. Change it at once. The older one goes out when the time is over that the texts for customers name; **they name none yet** ([ADR-0011 §7](../adr/0011-hosting.md#7-secrets)) |
 | **Database**, one password for each role (running server: two; changes of the structure; copy) | Access to the database | New password in the database, new file, restart | The database has no port on the machine; still change it, and ask how it got out |
-| **Mail login** | Sending mails | At the mail service, new file, restart | Somebody can send in our name. Change it at once; tell customers if it was used |
+| **Mail login**, which can only send | Sending mails | At the mail service, new file, restart | Somebody can send in our name. Change it at once; tell customers if it was used. Links in mails: `end-all-sessions` makes the open ones void |
 | **Payments:** key, and secret of the messages | Acting at the provider; proving its messages | At the provider, which lets both count for a while | Key: withdraw it at the provider at once. Message secret: forged messages are only hints, but change it |
+| **Key for delivering.** On the computer that builds, not on the machine | Handing over a build and starting the script, nothing else | New key, the old one struck out on the machine | **Somebody can deliver a false BidCad.** Strike it out at once, compare what runs with a build of your own |
 | **Addresses of the alarms** | Reporting "fine" | New check | Somebody could report "fine" and hide an outage. Make a new check |
 
 Change a secret when somebody who could read it leaves, and after a leak. Change each once on the test system, so that it is known to work. Signing and journals are **two** secrets on purpose.
@@ -569,7 +570,7 @@ Designed: P15.19, P15.20b; the text is written and not yet practised. **Follow [
 In this order:
 
 1. Write down the time, who noticed and what was seen, not on the affected machine. Tell the owner.
-2. **Stop it:** `bidcad-server end-all-sessions` (in progress, P15.2b) ends every session and every AI. Not enough? Take BidCad's route away; the other products run on.
+2. **Stop it:** `bidcad-server end-all-sessions` (in progress, P15.2b) ends every session and every AI, and makes open links in mails void. If the hashes of passwords may be out, add `--new-passwords` (designed, P15.3): the old password alone then opens nothing. Not enough? Take BidCad's route away; the other products run on.
 3. **Keep the traces before anything is restarted:** the server logs, `audit_log`, the log of the proxy, the running image, the list of containers.
 4. **Change the secrets** of [5](#5-secrets), and the owner's logins if in doubt. Journals: a new one on top, the older one stays for now.
 5. Find out who is affected. Whoever was on the machine itself leaves no trace in BidCad: then everybody counts.
@@ -602,6 +603,6 @@ What is known about room ([storage-figures.md](storage-figures.md)):
 - Whether the proxy may be updated. Without it BidCad does not open to the public behind it.
 - How the program gets to the server: as an image, or as a service of the system.
 
-**The domain** (R-97: none is bought for now). BidCad then gets a name made from the address of the server. Everything here that needs a domain is marked "when there is one": the switch against floods ([ADR-0011 §8](../adr/0011-hosting.md#8-when-bidcad-is-attacked-with-floods-s9)), the CAA record and mail under our own name. When it comes, sign-ins and AI connections made with the old name are made again.
+**The domain** (R-97: none is bought for now). BidCad then has a name below the one that the machine already has from the hosting company ([ADR-0011 §2.6](../adr/0011-hosting.md#26-the-name-until-there-is-a-domain)); whether a certificate is given out for it is tried with the test system. A domain of our own is advised before the first customers with confidential plans; the owner decides when. Everything here that needs a domain is marked "when there is one": the switch against floods ([ADR-0011 §8](../adr/0011-hosting.md#8-when-bidcad-is-attacked-with-floods-s9)), the CAA record and mail under our own name. When it comes, sign-ins and AI connections made with the old name are made again.
 
 **Belongs to a task, and must cost nothing fixed** (R-97): which mail service (P15.3), which payment provider (P15.11).

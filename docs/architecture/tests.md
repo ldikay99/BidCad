@@ -53,7 +53,7 @@ From the smallest to the largest. Each is run under `scripts/heavy.sh`, which le
 | **Text checks** | Wrong layout of the code, warnings, wrong types, a part that uses a part it may not use | everywhere | part of every command below, and of the gate |
 | **Unit tests of the engine and the other Rust parts** | A function that answers wrongly | `crates/*/src` | `scripts/test-scope.sh rust <crate> [filter]` |
 | **Tests of a whole Rust part** | Files, commands, geometry, pictures, the command-line program as a whole | `crates/*/tests`, `apps/cli/tests` | the same |
-| **Database tests** (in progress, P15.2a) | Somebody reaches what is not theirs, two people write at once, money that does not add up | `crates/server-core/tests/sql` | `scripts/test-db.sh run` around the command above |
+| **Database tests** | Somebody reaches what is not theirs, two people write at once, money that does not add up | `crates/server-core/tests/sql` | `scripts/test-db.sh run` around the command above |
 | **Server tests** (in progress, P15.2b) | A call that is answered to the wrong person, a secret in a log | `apps/server/tests`, `crates/server-core/src` | the same, with the database |
 | **Unit tests of the page** | A function of the page that answers wrongly | `*.test.ts` beside the code | `scripts/test-scope.sh ts <package> [file]` |
 | **Browser tests of parts** | A panel, the worker, recovery, in a real browser with the real engine | `*.browser.test.ts(x)` | the same, after `cargo xtask wasm --dev` |
@@ -152,7 +152,7 @@ Only names of tests that exist are written. Where there is none, it says **nothi
 
 ### What the server promises (in progress or designed)
 
-None of this is in `main`. The names below are on the branches of the tasks named.
+The database (P15.2a) comes into `main` together with this folder; no program uses it yet. The names marked P15.2b and P15.5e are on the branches of these tasks.
 
 | Promise | Proven by | Not shown |
 |---|---|---|
@@ -197,7 +197,7 @@ A test that cannot fail proves nothing. So for some protections the test is run 
 
 | Where | What is taken out | Is it in the repository |
 |---|---|---|
-| Database (in progress, P15.2a) | A wall, a guard or a lock, one at a time: 173 entries in `crates/server-core/tests/sql/defences.rs`, counted as the entries of its list. One test, `every_check_fails_without_its_defence`, runs them all and names the check that must notice and the words it must say | Yes, it runs with the database tests |
+| Database (P15.2a) | A wall, a guard or a lock, one at a time: 173 entries in `crates/server-core/tests/sql/defences.rs`, counted as the entries of its list. One test, `every_check_fails_without_its_defence`, runs them all and names the check that must notice and the words it must say | Yes, it runs with the database tests |
 | Server frame (in progress, P15.2b) | One of the two walls: `the_server_holds_alone`, `the_server_holds_when_the_database_does_not` and its opposite. `a_way_past_the_rules_is_seen` | These pairs, yes. The task list speaks of more runs; no file that repeats them was found |
 | File storage (in progress, P15.5e) | The protections of the storage code, one at a time | **No.** It was done with a script that is not in the repository |
 | The page | `e2e/specs/csp.spec.ts`: "the violation detector really detects an inline style (negative control)" | Yes |
@@ -268,7 +268,7 @@ The way to find it:
 
 **Example 1: an endless loop that looked like a test that never ended** (file storage, in progress, P15.5e, 2026-12-25). The list of files comes in pages. As the comment in the code says, a folder that cannot be read would end the page at the same place for ever. No line fails then; the run just does not finish. Now such a folder is passed by and not opened again. `a_workspace_that_cannot_be_read_is_told` asks for the list in pages of several sizes, fails when a page does not move on, and waits for each page only so long.
 
-**Example 2: a graphics card that left holes** (2026-12-25; the fix is in progress, not in `main`). The first picture of a new device sometimes missed pieces, about one time in ten (the figure in the comment of the test). Through the older way of talking to the card, some cards are not ready for their first picture. Waiting and empty pictures made it rarer, no more. Now a new device draws one picture for nobody and reads it back before the first real one: [`first` in offscreen.rs](../../crates/render-gpu/src/view3d/offscreen.rs). The test `view3d_first_picture_of_a_new_device_is_whole` starts 24 new devices and compares their first and second picture. It passes without looking when there is no card, and it covers pictures made without a window. Nothing tries the first picture in the page.
+**Example 2: a graphics card that left holes** (2026-12-25; the fix comes into `main` together with this folder). The first picture of a new device sometimes missed pieces, about one time in ten (the figure in the comment of the test). Through the older way of talking to the card, some cards are not ready for their first picture. Waiting and empty pictures made it rarer, no more. Now a new device draws one picture for nobody and reads it back before the first real one: [`first` in offscreen.rs](../../crates/render-gpu/src/view3d/offscreen.rs). The test `view3d_first_picture_of_a_new_device_is_whole` starts 24 new devices and compares their first and second picture. It passes without looking when there is no card, and it covers pictures made without a window. Nothing tries the first picture in the page.
 
 ## 9. Gaps
 

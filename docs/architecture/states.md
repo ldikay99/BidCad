@@ -104,6 +104,8 @@ stateDiagram-v2
 
 A new password, changed or recovered, makes every other browser unknown again. The browser in which it was done is a usual one afterwards.
 
+**A thief whom nobody notices for 24 hours sits at a usual browser from then on.** The mail about the new browser is what protects here. Changing the password helps also later: only the browser in which it is done stays a usual one.
+
 *It was not me* works only against a browser that is younger than the one it is pressed in. A thief who is inside cannot use it against the owner.
 
 Decided in [ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts), [§2](../adr/0009-web-accounts-sessions-and-ai.md#2-one-place-at-a-time).
@@ -424,6 +426,7 @@ stateDiagram-v2
 | Closed | No. It answers like an unknown address | Everything, seen by nobody |
 | Former person | No. The address can sign up anew, and finds nothing | A number. Drawings of the own workspace for 30 more days, unseen, against a mistake of ours; orders and agreed texts for the times of the law; in a company the name at the steps |
 
+- **After a leak** a confirmed account can carry a mark: the next login asks for a new password. In a usual browser it asks right after the old one, elsewhere only *Forgot password* leads on ([ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts)).
 - *Closed* cannot be taken back. That is why the page asks twice and offers the download first.
 - The owner of a company has to close it first, or have it passed on by us.
 - A **company** goes the same way: closed by its owner, unseen from that moment, deleted after 30 days, gone within 60.

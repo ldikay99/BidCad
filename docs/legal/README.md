@@ -67,7 +67,7 @@ Written by us (REGLAS R-98), from what BidCad does or is designed to do. State: 
 | Notice in BidCad when the protection service reads along | ADR-0009 §8.4, ADR-0011 §8 | The switch is designed; the line on the screen is **new**, N12 |
 | Two walls, encryption on the way, alarms, plan for a leak, one command to end all sessions, own security tests | ADR-0009 §4, §9.4; ADR-0011 §2 to §9; P15.12, P15.16, P15.19 | Designed. The plan is leak.md |
 | Mail address changed by hand after a week | Not any more: ADR-0009 §1 lets the person change it alone, and the old address has 7 days to bring it back | **The text has to follow,** part 8 |
-| Leak: companies in 3 days, people in 30 | leak.md, ADR-0011 §9 | The plan is written; the lists are **new**, N13 |
+| Leak: companies in 3 days, people in 30 | leak.md, ADR-0011 §9 | The plan is written; the lists are **new**, N13. A new password for everybody: designed, ADR-0009 §1 |
 
 **Taken out because nothing covers it:** a figure for availability, encryption of the files on the server, a second code at login, a way to switch the AI off, a promise of room per person, a copy outside the server.
 
@@ -204,3 +204,4 @@ Found on 2026-12-25 while the screens and the operation were decided. **The text
 | [terms](terms.md), section 16 | Who does not agree to new terms stops the renewal | What a person in a seat of a company does, who has nothing to stop (ADR-0009 §7) |
 | [terms](terms.md), section 3; [privacy](privacy.md), section 2 | Work that could not be sent comes back when the person logs in there again | For how long. Without a time a secret of ours that got out can never be withdrawn completely (ADR-0011 §7) |
 | [before-paying](before-paying.md), part 1 | "There is no second copy" | "No second copy outside it", as in terms section 10: a copy of the database is made each day on the same server (ADR-0011 §4.6). It does not bring drawings back when that server is lost |
+| [privacy](privacy.md), section 4; [customer-data](customer-data.md), "Our access" | "Two people at most can enter the server" | **Count first.** The machine is shared with other products, and whoever is root there or may command its containers can enter. The number is counted on the visit of ADR-0011 §12; then either fewer people can, or the text says the true number |
