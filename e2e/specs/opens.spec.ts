@@ -63,6 +63,9 @@ test("open a double door with its slider, a button, a double click, and undo", a
       for (const [x = 0, y = 0] of spots) {
         await page.mouse.move(box.x + box.width * x, box.y + box.height * y, { steps: 2 });
         await page.waitForTimeout(150);
+        if (!(await hint.isVisible())) continue;
+        // On a busy machine it may still be the answer to the spot before: the right one stays.
+        await page.waitForTimeout(700);
         if (await hint.isVisible()) {
           over = [x, y];
           return true;
