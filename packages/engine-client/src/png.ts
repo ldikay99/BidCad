@@ -85,6 +85,16 @@ export function pngFile({ pixels, ...p }: PngPicture): Promise<Blob> {
 /** Packed bytes that are handed to the browser at once: it keeps large files on the disk. */
 const PIECE = 1 << 24;
 
+/** Dots per inch as PNG says them: so many a metre, both ways. */
+function printSize(dpi: number): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(9);
+  const perMetre = Math.round(dpi / 0.0254);
+  new DataView(out.buffer).setUint32(0, perMetre);
+  new DataView(out.buffer).setUint32(4, perMetre);
+  out[8] = 1;
+  return out;
+}
+
 /**
  * A file whose pixels come a few rows at a time, from the top, until `next` says `null`: neither the picture nor
  * the file is ever whole in memory.
@@ -118,18 +128,11 @@ export async function pngStream(
   view.setUint32(0, width);
   view.setUint32(4, height);
   header.set([p.deep ? 16 : 8, p.alpha ? 6 : 2, 0, 0, 0], 8);
-  const size = new Uint8Array(9);
-  if (p.dpi) {
-    const perMetre = Math.round(p.dpi / 0.0254);
-    new DataView(size.buffer).setUint32(0, perMetre);
-    new DataView(size.buffer).setUint32(4, perMetre);
-    size[8] = 1;
-  }
   const parts: BlobPart[] = [
     SIGNATURE,
     ...chunk("IHDR", header),
     ...chunk("sRGB", new Uint8Array(1)),
-    ...(p.dpi ? chunk("pHYs", size) : []),
+    ...(p.dpi ? chunk("pHYs", printSize(p.dpi)) : []),
   ];
   let waiting: Uint8Array<ArrayBuffer>[] = [];
   let bytes = 0;
@@ -156,13 +159,22 @@ export async function pngStream(
   return new Blob(parts, { type: "image/png" });
 }
 
-/** A JPEG file of a browser with its size in print: dots per inch, in the header every one of them writes. */
-export async function jpegWithDpi(file: Blob, dpi: number): Promise<Blob> {
-  const head = new Uint8Array(await file.slice(0, 18).arrayBuffer());
+const PNG_HEAD = 33;
+
+/** A finished PNG or JPEG file with its size in print, dots per inch. Another kind has no place for it. */
+export async function withDpi(file: Blob, dpi: number): Promise<Blob> {
+  const head = new Uint8Array(await file.slice(0, PNG_HEAD).arrayBuffer());
+  const { type } = file;
+  if (SIGNATURE.every((b, i) => head[i] === b))
+    return new Blob([head, ...chunk("pHYs", printSize(dpi)), file.slice(PNG_HEAD)], { type });
+  if (head[0] !== 0xff || head[1] !== 0xd8) return file;
+  // The header of JFIF says it; browsers that write none get one.
   const jfif = head[2] === 0xff && head[3] === 0xe0 && head[6] === 0x4a && head[7] === 0x46;
-  if (!jfif) return file;
-  head[13] = 1;
-  new DataView(head.buffer).setUint16(14, dpi);
-  new DataView(head.buffer).setUint16(16, dpi);
-  return new Blob([head, file.slice(18)], { type: file.type });
+  const first = jfif
+    ? head.slice(0, 18)
+    : Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0);
+  first[13] = 1;
+  new DataView(first.buffer).setUint16(14, dpi);
+  new DataView(first.buffer).setUint16(16, dpi);
+  return new Blob([first, file.slice(jfif ? 18 : 2)], { type });
 }

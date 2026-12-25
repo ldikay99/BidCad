@@ -145,6 +145,7 @@ export {
   type PdfRequestOptions,
   placePdfPlan,
 } from "./pdf/reader.ts";
+export { withDpi } from "./png.ts";
 export {
   defaultRenderWorkers,
   inOnePiece,

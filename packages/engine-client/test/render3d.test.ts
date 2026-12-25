@@ -180,6 +180,36 @@ describe("render3d", () => {
     expect(seen.at(-1)).toEqual([10, 2]);
   });
 
+  it("says how long is left from the parts and not from the quick sketch before them", async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const asked = inParts((at) => ({ cleaning: at === 2, last: at === 2, begun: 10 }));
+    const left: (number | null)[] = [];
+    const script = FakeWorker.script;
+    FakeWorker.script = (w, m) => {
+      // A second for the sketch, which is a third of the work, and a minute for each task after it.
+      if (m.type === "merge") now += asked.length === 1 ? 1000 : 60_000;
+      if (m.type === "next" && asked.length > 0) left.push(job.progress.remainingMs);
+      if (m.type !== "next" || asked.length > 0) return script(w, m);
+      asked.push(m.last);
+      const tasks = [{ task: new ArrayBuffer(4), share: 0.3, brings: 0 }];
+      return w.say({
+        type: "round",
+        light: null,
+        progress: 0,
+        tasks,
+        cleaning: false,
+        last: false,
+        begun: 10,
+      });
+    };
+    const job = start({ width: 3000, height: 10, samples: 2, memory: 2 * 176 * 15_000 });
+    await job.result;
+    clock.mockRestore();
+    // Two tasks of a tenth took two minutes: the half that is left takes five.
+    expect(left).toEqual([null, 300_000]);
+  });
+
   it("finishes the cleaning of a part when it is stopped, and then the parts that are left", async () => {
     const asked = inParts((at) => ({ cleaning: at % 2 === 1, last: at === 3, begun: at < 2 ? 5 : 10 }));
     const job = start({ width: 3000, height: 10, samples: 2, memory: 2 * 176 * 15_000 });

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Aside } from "../src/aside.ts";
 import { Darkroom } from "../src/darkroom/darkroom.ts";
 import type { DarkroomReply, DarkroomRequest } from "../src/darkroom/messages.ts";
-import { jpegWithDpi, pngFile, pngStream } from "../src/png.ts";
+import { pngFile, pngStream, withDpi } from "../src/png.ts";
 
 class Pretend {
   onmessage: ((e: { data: DarkroomReply }) => void) | null = null;
@@ -104,6 +104,25 @@ describe("picture files", () => {
     expect(back).toEqual([...pixels]);
   });
 
+  it("tells finished files their size in print", async () => {
+    const pixels = Uint8ClampedArray.of(1, 2, 3, 9);
+    const bare = await pngFile({ width: 1, height: 1, pixels });
+    const { chunks } = await read(await withDpi(bare, 300));
+    expect(Object.keys(chunks)).toEqual(["IHDR", "pHYs", "sRGB", "IDAT", "IEND"]);
+    expect(new DataView((chunks.pHYs as Uint8Array).buffer).getUint32(4)).toBe(11811);
+    // With a header of its own, and without one.
+    const start = [0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0];
+    for (const head of [start, [0xff, 0xd8]]) {
+      const file = await withDpi(new Blob([Uint8Array.from([...head, 0xff, 0xdb, 7])]), 300);
+      expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([
+        ...start.slice(0, 13),
+        ...[1, 1, 44, 1, 44, 0, 0, 0xff, 0xdb, 7],
+      ]);
+    }
+    const other = new Blob(["RIFF"]);
+    expect(await withDpi(other, 300)).toBe(other);
+  });
+
   it("writes 8 bits without the fourth number", async () => {
     const pixels = Uint8ClampedArray.of(1, 2, 3, 9, 4, 5, 6, 9);
     const { chunks, raw } = await read(await pngFile({ width: 1, height: 2, pixels }));
@@ -148,10 +167,10 @@ describe("picture files", () => {
 
   it("puts the size in print into a JPEG, and leaves other files alone", async () => {
     const head = [0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 42];
-    const made = await jpegWithDpi(new Blob([Uint8Array.from(head)], { type: "image/jpeg" }), 150);
+    const made = await withDpi(new Blob([Uint8Array.from(head)], { type: "image/jpeg" }), 150);
     expect([...new Uint8Array(await made.arrayBuffer()).subarray(13, 18)]).toEqual([1, 0, 150, 0, 150]);
     expect(made.size).toBe(head.length);
     const other = new Blob([new Uint8Array(30)]);
-    expect(await jpegWithDpi(other, 150)).toBe(other);
+    expect(await withDpi(other, 150)).toBe(other);
   });
 });

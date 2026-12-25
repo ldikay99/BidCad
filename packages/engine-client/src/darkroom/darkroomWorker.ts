@@ -9,7 +9,7 @@ import init, {
   LightStrips,
 } from "#wasm-render";
 import { Aside, sweepAside } from "../aside.ts";
-import { jpegWithDpi, pngFile, pngStream } from "../png.ts";
+import { pngFile, pngStream, withDpi } from "../png.ts";
 import type { CardFinish } from "./cardFinish.ts";
 import type { DarkroomReply, DarkroomRequest, FileOptions } from "./messages.ts";
 
@@ -175,7 +175,7 @@ async function written(canvas: OffscreenCanvas, o: FileOptions): Promise<Blob> {
   const blob = await canvas.convertToBlob({ type, quality });
   // A browser that cannot write the kind makes a PNG of it without a word.
   if (blob.type !== type) throw new Error("This browser cannot write files of this kind and size: PNG can.");
-  return o.dpi && o.format === "jpeg" ? await jpegWithDpi(blob, Math.round(o.dpi)) : blob;
+  return o.dpi && o.format === "jpeg" ? await withDpi(blob, Math.round(o.dpi)) : blob;
 }
 
 async function file(k: Kept, grade: string, seed: number, o: FileOptions): Promise<Blob> {

@@ -292,6 +292,22 @@ async function pixels(image: ImageBitmapSource): Promise<Uint8ClampedArray> {
   return g.getImageData(0, 0, b.width, b.height).data;
 }
 
+/** What a print shop reads in the bytes of a PNG or JPEG file. */
+async function dotsPerInch(file: Blob): Promise<number[]> {
+  const view = new DataView(await file.arrayBuffer());
+  // JPEG: the first segment, which says that its numbers are dots per inch.
+  if (view.getUint16(0) === 0xffd8)
+    return view.getUint8(13) === 1 ? [view.getUint16(14), view.getUint16(16)] : [];
+  for (let at = 8; at < view.byteLength; at += view.getUint32(at) + 12) {
+    if (view.getUint32(at + 4) !== 0x70485973) continue;
+    // PNG: `pHYs`, dots per metre.
+    return view.getUint8(at + 16) === 1
+      ? [8, 12].map((i) => Math.round(view.getUint32(at + i) * 0.0254))
+      : [];
+  }
+  return [];
+}
+
 describe("realistic renders", () => {
   it.each([1, 3])("make the native picture, bit for bit, with %i workers", async (workers) => {
     for (const [denoise, expected] of [
@@ -332,13 +348,14 @@ describe("realistic renders", () => {
     for (const options of [
       { format: "png" },
       { format: "png", transparent: true, dpi: 300 },
-      { format: "png16", transparent: true },
+      { format: "png16", transparent: true, dpi: 300 },
       { format: "jpeg", quality: 90, dpi: 300 },
       { format: "webp", quality: 90 },
     ] as const) {
       for (const g of ["", grade]) {
         const [x, y] = await Promise.all([room.file(first, g, options), room.file(second, g, options)]);
         expect(y.type).toBe(x.type);
+        if ("dpi" in options) for (const f of [x, y]) expect(await dotsPerInch(f)).toEqual([300, 300]);
         expect(await pixels(y), JSON.stringify(options)).toEqual(await pixels(x));
       }
     }

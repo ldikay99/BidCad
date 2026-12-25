@@ -8,6 +8,7 @@ import {
   type RenderDevice,
   renderPicture,
   type StateDelta,
+  withDpi,
 } from "@bidcad/engine-client";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { activeDocument, type EngineSession } from "../../engine/index.ts";
@@ -267,7 +268,8 @@ export function createRenderQueue(
       if (kept === null) {
         // Without its light it cannot be all that was chosen: that is said, and nothing else is written.
         if (type === "png16" || transparent) throw new LightLost();
-        return encodePicture(result.blob, type, quality);
+        const file = await encodePicture(result.blob, type, quality);
+        return dpi ? withDpi(file, dpi) : file;
       }
       const plain = type === "png" && grade === result.grade && dpi === null && !transparent;
       if (plain) return result.blob;

@@ -382,6 +382,8 @@ class Job implements ProcessorJob {
   #done = 0;
   /** There is a sketch to show; samples every pixel (of the part) has. */
   #sketched = false;
+  /** In parts: when the first got its samples. The sketch before is done sooner than its share says. */
+  #since: { at: number; done: number } | null = null;
   #samplesDone = 0;
   /** In parts: rows begun, and the fewest samples a pixel of the parts before has. */
   #begun = 0;
@@ -418,7 +420,10 @@ class Job implements ProcessorJob {
   get progress(): Render3dProgress {
     const elapsedMs = this.#elapsed();
     const fraction = Math.min(1, this.#done);
-    const known = fraction > 0 && elapsedMs > 500 && this.#state !== "done";
+    // In parts nobody knows it before the first of them is under way.
+    const parts = this.#trace.held > 0;
+    const { at, done } = this.#since ?? { at: 0, done: parts ? 1 : 0 };
+    const known = fraction - done > (parts ? 0.01 : 0) && elapsedMs > 500 && this.#state !== "done";
     return {
       state: this.#state,
       fraction,
@@ -430,7 +435,7 @@ class Job implements ProcessorJob {
       rows: this.#begun,
       workers: [...this.#tracers].filter((t) => t.task !== null).length,
       elapsedMs,
-      remainingMs: known ? (elapsedMs * (1 - fraction)) / fraction : null,
+      remainingMs: known ? ((elapsedMs - at) * (1 - fraction)) / (fraction - done) : null,
     };
   }
 
@@ -654,6 +659,7 @@ class Job implements ProcessorJob {
         this.#passes = [];
         this.#light = null;
         this.#sketched = false;
+        this.#since = null;
         this.#samplesDone = 0;
         this.#fewest = Number.POSITIVE_INFINITY;
         this.#begun = 0;
@@ -700,6 +706,8 @@ class Job implements ProcessorJob {
       this.#light = m.light;
       for (const t of this.#tracers) if (t.ready) this.#remember(t, m.light);
     }
+    if (this.#trace.held > 0 && m.tasks.some((t) => t.brings > 0))
+      this.#since ??= { at: this.#elapsed(), done: this.#done };
     this.#todo = m.tasks.map((t, index) => ({ ...t, id: ++this.#serial, index, failures: 0 })).reverse();
     this.#left = m.tasks.length;
     this.#work.plan(m.tasks.length);

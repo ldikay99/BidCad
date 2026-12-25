@@ -220,7 +220,9 @@ export function SizeFields() {
       </p>
       {parts ? (
         <p role="status" className="text-xs text-text-dim">
-          {t("This size is made in parts: it takes longer, and this page has to stay open.")}
+          {t(
+            "This size is made in parts and takes longer. You can go on drawing meanwhile, with this page open.",
+          )}
         </p>
       ) : null}
       <Framing picture={size} />
