@@ -149,6 +149,8 @@
 - **R-94** · 2026-12-24 · **What the person chose is what they get**: BidCad never lowers a format, size, quality or frame rate by itself because the computer is weak. If they chose a format, they wait for that format. (original: "si eligió un formato, espera ese formato")
 - **R-95** · 2026-12-24 · **No backup copy outside our server for now: planned, not done**, so that no time goes into it. (original: "no haremos copia de seguridad por fuera, no ahora, planeado pero no hecho")
 - **R-96** · 2026-12-25 · **The storage of files on the server is our own, made better so that it does what BidCad needs, with no vulnerabilities.** Approved instead of a library that brings in an unmaintained one. (original: "bien, hazla nuestra y mejorala para que funcione para lo que necesitamos, nada de vulnerabilidades por favor")
+- **R-97** · 2026-12-25 · **Not a dollar more than needed.** Services are free or our own. Mail goes through what costs nothing. No domain is bought for now: until the owner has one, BidCad gets a name like the company's other products on that server. (original: "si lo encuentras en masivos y gratis o lo creas, adelante, no vamos a pagar de más ni un dólar"; "no te preocupes por el dominio aún")
+- **R-98** · 2026-12-25 · **Nobody from outside is paid for security or for legal texts: we do both ourselves.** The security review before opening is ours, and terms, privacy and the rest are written by us from what we know of BidCad and the company. An outside review or a lawyer is not proposed again. (original: "no entendí por qué pagaría por alguien de afuera cuando te tengo a ti")
 
 ## Derived operating rules (from the above, binding)
 

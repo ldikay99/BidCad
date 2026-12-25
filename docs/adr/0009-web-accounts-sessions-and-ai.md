@@ -468,7 +468,7 @@ Records, history, versions and their files have the policy `exists (select 1 fro
 | `end_session(session, reason)` | `bidcad_auth` | §2.3 |
 | `leave(account)`, `hand_over(drawings, account)` | `bidcad_auth` | §6 |
 
-These functions are short, stand in the migrations named `*_rules.sql` (one per area) and nowhere else, have a fixed `search_path`, and nobody may call them by default. They are what the outside review reads first. Row security holds for `bidcad_auth` too: in tables with `tenant_id` it sees only rows of the workspace **or** of the account set for this transaction. Neither of the two roles the server uses owns a table, is a superuser, has `BYPASSRLS` or is a member of `bidcad_rules`. The server checks this at start and refuses to run otherwise.
+These functions are short, stand in the migrations named `*_rules.sql` (one per area) and nowhere else, have a fixed `search_path`, and nobody may call them by default. They are what the review of §9.4 reads first. Row security holds for `bidcad_auth` too: in tables with `tenant_id` it sees only rows of the workspace **or** of the account set for this transaction. Neither of the two roles the server uses owns a table, is a superuser, has `BYPASSRLS` or is a member of `bidcad_rules`. The server checks this at start and refuses to run otherwise.
 
 #### 4.2 Nothing to guess
 
@@ -712,7 +712,7 @@ A program of our own would really be better at one thing: a key that cannot be c
 | What the AI reads leaves BidCad | That is what the person asks it to do, and a company cannot switch it off (R-79) | Only the open drawing, and only after reading the sentence of §5.1. The owner of a company sees which AI read which drawing (§6) | `permission_text_is_complete`: the sentence is there, in both languages, before the button can be pressed; `log_names_every_read` |
 | A drawing deceives the AI | No method known today prevents it | Reach of §5.7. **Outside BidCad the AI may have other tools** (mail, web) and could send what it read there; we cannot see or stop that | `hostile_drawing` for our side only. The manual says it plainly |
 | The person allows a stranger's program | Names can be imitated | Both addresses shown, warning when they differ and when it was not started in BidCad, works only while the person is there | `redirect_host_is_shown`, `unasked_request_warns` |
-| A mistake of our own in the sign-in | It is our code | Small, standard, one scope | Conformance tests, and the outside review of §9.4 |
+| A mistake of our own in the sign-in | It is our code | Small, standard, one scope | Conformance tests, and the review of §9.4 |
 
 ### 6. Companies
 
@@ -1110,9 +1110,9 @@ A single mistake must not be enough. For drawings: `Access` in the server, then 
 3. The terms say in plain words what is lost with the disk, because there is no copy outside (R-95, §8.7, P15.20).
 4. It is written down who at BidCad may open a customer's drawing, when, and that each time is in a log the customer can see (P15.20).
 5. There are alarms, a plan for a leak, one command that ends all sessions at once, and terms, export and deletion of an account (P15.19, P15.20).
-6. Somebody from outside reviewed the following, and tried the fixes again **themselves** (P15.16):
+6. A reviewer who **built none of it** attacked the following on the test system, and tried the fixes again **themselves** (P15.16). It is done by us (R-98): each part by a reviewer of its own who starts from this record and the source and not from what the builders say, and a second one repeats the parts on isolation, sign-in for AI programs and place:
 
-| Part | What to look for | Why from outside |
+| Part | What to look for | Why by somebody else than the builder |
 |---|---|---|
 | The functions and policies of the database (§4.1), as two customers, all roles and a former member | Every route and socket message with foreign ids, roles and policies | The most expensive failure of all |
 | Sign-in for AI programs (§5.2, §5.3) | Redirects, codes, renewal, fetching of foreign metadata, replacing a connection | Self-made sign-in is where experienced teams still make mistakes |
@@ -1191,7 +1191,7 @@ Not followed, with the source: the first review calls the default check of `Orig
 | 3 | **G. One place** (P15.4) | D, E, F | `server-core/src/places`, `routes/place.rs`, `apps/server/src/ws.rs`, `api-client/src/place.ts` | Findings 1, 2, 12, 20 (sockets), 26; two confirms at once; 12 hours; three browsers |
 | 3 | **H. Pages**, also for company, history and membership (P15.7) | D, E, F | `workbench/src/account/**`, `apps/web` routing, `routes/assets.rs`, the three folders of the program | The texts of §2.2, §5.1 and §6 word for word; no name of a role in the interface; whole path by keyboard, English and Spanish, small screens; "Saved" only after the answer of the server |
 | 3 | **I. Companies** (P15.10) | D, E | `server-core/src/companies`, `*_company_rules.sql`, `routes/company*.rs` | Findings 4, 5, 6; leaving in one transaction; 30 days |
-| 3 | **Test system** (P15.19, second part) | A2 | `docker/`, its settings | S10. K, M and P and the outside review need it |
+| 3 | **Test system** (P15.19, second part) | A2 | `docker/`, its settings | S10. K, M and P and the review of §9.4 need it |
 | 4 | **J. Handing over** (P15.6) | F, G | `e2e/specs/handover*.ts`, fixes in F and G | Network cut, hard kill, sleep, take-over in the middle of a command and of an upload: every confirmed command is found again |
 | 4 | **K. Connector** (P15.8) | C, G, H, test system | `server-core/src/connect`, `apps/server/src/{mcp,oauth}.rs`, `workbench/src/ai/**` | Findings 13, 20 (calls); official conformance tests for both generations; the current versions of the common AI clients connect, **and it is written down which of them would still need registration**; somebody who is not technical connects their AI with the four steps and no help |
 | 5 | **M. Calls in the tab** (P15.9b) | K, O | `engine-client/src/ai.ts` | Findings 14, 18, 26 (jobs of an AI); one call is one undo step; frozen tab gives a clear answer |
@@ -1239,7 +1239,7 @@ The design as a whole is at the limit of what a small team can build **safely**.
 
 If more has to go, **administrators** are next. No rule asks for them, a third of the tests of §4.3 and most of finding 5 exist only because of them, and the price is that the owner of a company invites and says goodbye to everybody themselves.
 
-**Opening in two steps** lowers the risk without leaving anything out: first single persons, whose drawings have only one wall that can fail, the one between customers; companies as soon as the outside review of the inner wall is done.
+**Opening in two steps** lowers the risk without leaving anything out: first single persons, whose drawings have only one wall that can fail, the one between customers; companies as soon as the review of the inner wall (§9.4) is done.
 
 ## Alternatives considered
 
