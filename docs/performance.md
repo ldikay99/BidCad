@@ -321,6 +321,29 @@ the snapshot in the export worker: the time the editing worker is busy), `export
 to the PDF downloaded) and `export.large.line.ms` (a LINE typed while the export runs: Enter to the segment
 committed); none of them may change `cmd.line.frame.ms`.
 
+## Exports of the 3D
+
+Measured with the furnished garden house (GLB 11.0 MB, Blender package 11.3 MB and its script, OBJ 81.4 MB in 56
+files), release engine in chromium. The machine was loaded (load 13 to 18), so the seconds the engine's thread
+computed count and not those on the clock. Three runs each, before and after in turns, mean (lowest to highest):
+
+| Export (2026-12-24) | Before | After |
+|---|---:|---:|
+| GLB | 9.0 s (8.8 to 9.3) | 5.9 s (5.2 to 6.4) |
+| Blender package | 8.3 s (7.9 to 8.7) | 5.7 s (4.7 to 6.3) |
+| OBJ | 9.0 s (8.6 to 9.6) | 6.9 s (5.7 to 7.6) |
+
+The command line tool's GLB on one core: 5.5 s of processor before, 4.5 s after (three runs in turns).
+
+Every byte of the GLB and OBJ files is the same as before. The time goes to the images of the patterns first,
+then to packing them as JPEG and PNG, then to the scene and the lighter meshes. What made the difference:
+
+- `bidcad-scene` is compiled for size in the browser, `bidcad-io` for speed. Code marked `#[inline]` takes the
+  level of the crate that calls it, so `bake_pattern` lives in `bidcad-io`.
+- An image of few colours was packed as PNG and as JPEG to keep the smaller one. A sample of its rows now says
+  when the PNG would be far larger, and it is not made then. In this house every image kept its format.
+- JPEG transforms whole columns at a time; numbers of OBJ files are written without the general formatter.
+
 ## JavaScript size
 
 Measured on the gate's build (`pnpm --filter web build` with the development engine's glue; sizes in KB are
