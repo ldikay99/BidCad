@@ -61,6 +61,50 @@ fn workers_make_the_picture_the_native_render_makes() {
 }
 
 #[test]
+fn a_picture_in_parts_is_the_same_file() {
+    let s = Settings { width: 90, height: 190, samples: 20, ..Settings::default() };
+    for grade in ["{}", r#"{"glow": 70, "sharpness": 60, "vignette": 40}"#] {
+        let mut whole = make(&scene(), &s);
+        whole.set_grade(grade);
+        let (file, s) = prepared(&scene(), &Settings { held: 1, ..s }).unwrap();
+        let tracer = Tracer::open(&mut &file[..], &s).unwrap();
+        let mut picture = Picture::open(&mut &file[..], &s).unwrap();
+        picture.set_grade(grade);
+        let (mut kept, mut begun) = (Vec::new(), Vec::new());
+        loop {
+            let n = picture.next_round().unwrap();
+            kept.push(picture.finished());
+            begun.push(picture.begun());
+            for i in 0..n {
+                assert_eq!(picture.large(), picture.brings(i) == 0 && picture.share(i) == 0.0);
+                picture.merge(&tracer.work(picture.task(i)).unwrap()).unwrap();
+            }
+            if picture.last() {
+                break;
+            }
+        }
+        picture.settle();
+        kept.push(picture.finished());
+        assert!(begun.is_sorted() && begun.last() == Some(&190), "{begun:?}");
+        let mut rows = 0;
+        let firsts: Vec<u32> = kept
+            .iter()
+            .map(|b| {
+                rows += (b.len() / 16 / 90) as u32;
+                rows - (b.len() / 16 / 90) as u32
+            })
+            .collect();
+        if picture.surveys() {
+            kept.iter().zip(&firsts).for_each(|(b, y)| picture.survey(*y, b));
+        }
+        let made: Vec<u8> = kept.iter().zip(&firsts).flat_map(|(b, y)| picture.develop(*y, b)).collect();
+        assert!(made == whole.image(true).2, "{grade}");
+        let light: Vec<u8> = kept.iter().zip(&firsts).flat_map(|(b, y)| picture.rows(*y, b)).collect();
+        assert!(light == whole.kept(true).2);
+    }
+}
+
+#[test]
 fn bad_input_is_an_error() {
     let start = |s: Settings| prepared(&scene(), &s).map(|_| ());
     assert!(matches!(Prepared::new(vec![1, 2, 3], &Settings::default(), &mut |_| ()).map(|_| ()), Err(Error::Bytes(_))));

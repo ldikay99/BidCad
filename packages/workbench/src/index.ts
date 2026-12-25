@@ -3,6 +3,11 @@ export {
   createEngine,
   type EngineApi,
   type EngineOptions,
+  // What proves to the page around that somebody waits for work of this computer, though nobody touches it.
+  type WorkInfo,
+  type WorkKind,
+  workDone,
+  workUnderWay,
 } from "@bidcad/engine-client";
 export { BidCadWorkbench, type BidCadWorkbenchProps } from "./BidCadWorkbench.tsx";
 export type { EngineFactory } from "./engine/index.ts";

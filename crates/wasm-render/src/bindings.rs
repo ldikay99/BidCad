@@ -73,6 +73,8 @@ pub struct RenderOptions {
     pub fixed_exposure: bool,
     /// The finished picture will be denoised: fewer samples are enough where it is calm.
     pub denoise: bool,
+    /// Rows of the picture that `PictureMaker` holds at once, about; 0: all of them.
+    pub held: u32,
 }
 
 #[wasm_bindgen]
@@ -90,6 +92,7 @@ impl RenderOptions {
             exterior: false,
             fixed_exposure: false,
             denoise: true,
+            held: s.held,
         }
     }
 
@@ -100,7 +103,16 @@ impl RenderOptions {
             _ => View::Active,
         };
         let o = self;
-        Settings { width: o.width, height: o.height, samples: o.samples, seed: o.seed, view, fixed_exposure: o.fixed_exposure, denoise: o.denoise }
+        Settings {
+            width: o.width,
+            height: o.height,
+            samples: o.samples,
+            seed: o.seed,
+            view,
+            fixed_exposure: o.fixed_exposure,
+            denoise: o.denoise,
+            held: o.held,
+        }
     }
 }
 
@@ -202,7 +214,52 @@ impl PictureMaker {
         self.0.last()
     }
 
-    /// Task `i` of the round. Those of the last round are large: take one when a worker is free.
+    /// The tasks of the round are large: take one when a worker is free.
+    #[wasm_bindgen(getter)]
+    pub fn large(&self) -> bool {
+        self.0.large()
+    }
+
+    /// Rows that have begun or are done, when only some are held (`RenderOptions.held`); else 0.
+    #[wasm_bindgen(getter)]
+    pub fn begun(&self) -> u32 {
+        self.0.begun()
+    }
+
+    /// Rows that are done since this was asked last, 16 bytes a pixel, the first ones of the picture first. They
+    /// are kept outside until all are there and `settle` was called.
+    pub fn finished(&mut self) -> Vec<u8> {
+        self.0.finished()
+    }
+
+    /// The last round is merged: `finished` has the last rows, and then all of them can become the picture.
+    pub fn settle(&mut self) {
+        self.0.settle();
+    }
+
+    /// Whether `survey` has to see all rows before `develop` does.
+    #[wasm_bindgen(getter)]
+    pub fn surveys(&self) -> bool {
+        self.0.surveys()
+    }
+
+    /// Rows of `finished`, `first` the first of them, from the top on.
+    pub fn survey(&mut self, first: u32, rows: &[u8]) {
+        self.0.survey(first, rows);
+    }
+
+    /// The light of rows of `finished`, as `kept` gives that of a whole picture.
+    pub fn rows(&self, first: u32, rows: &[u8]) -> Vec<u8> {
+        self.0.rows(first, rows)
+    }
+
+    /// The next rows of the picture, for all rows of `finished` from the top on. A few may come later, and the
+    /// last with the last.
+    pub fn develop(&mut self, first: u32, rows: &[u8]) -> Clamped<Vec<u8>> {
+        Clamped(self.0.develop(first, rows))
+    }
+
+    /// Task `i` of the round.
     pub fn task(&self, i: usize) -> Vec<u8> {
         self.0.task(i)
     }
@@ -315,6 +372,62 @@ impl Darkroom {
     /// A grade (JSON) with exposure and white as they are best for this picture.
     pub fn automatic(&self, grade: &str) -> String {
         self.0.corrected(&Grade3d::parse(grade)).text()
+    }
+}
+
+/// Makes the picture of a kept light that comes a few rows at a time, where all of it needs more memory than
+/// there is: the same as a `Darkroom` with the whole light.
+#[wasm_bindgen]
+pub struct LightStrips(bidcad_raytrace::Strips);
+
+#[wasm_bindgen]
+impl LightStrips {
+    /// `cut_out`: with a transparent background.
+    #[wasm_bindgen(constructor)]
+    pub fn new(width: u32, height: u32, cut_out: bool) -> LightStrips {
+        tell_of_panics();
+        LightStrips(bidcad_raytrace::Strips::new(width, height, cut_out))
+    }
+
+    /// Whether `survey` has to see all of the light before a picture with this grade is made.
+    pub fn surveys(grade: &str) -> bool {
+        bidcad_raytrace::Strips::surveys(&Grade3d::read(grade))
+    }
+
+    /// The next rows of the light, eight bytes a pixel.
+    pub fn survey(&mut self, light: &[u8]) {
+        self.0.survey(light);
+    }
+
+    /// The next rows of the picture: a few of those that went in come later, and the last with the last.
+    pub fn picture(&mut self, light: &[u8], grade: &str, seed: u32) -> Clamped<Vec<u8>> {
+        Clamped(self.0.picture(light, &Grade3d::read(grade), seed))
+    }
+
+    /// The same as `Darkroom.deep`.
+    pub fn deep(&mut self, light: &[u8], grade: &str, seed: u32) -> Vec<u16> {
+        self.0.deep(light, &Grade3d::read(grade), seed).into_flattened()
+    }
+}
+
+/// Makes a kept light smaller while its rows come: the same as `Darkroom.smaller`.
+#[wasm_bindgen]
+pub struct LightShrink(bidcad_raytrace::Shrink);
+
+#[wasm_bindgen]
+impl LightShrink {
+    #[wasm_bindgen(constructor)]
+    pub fn new(width: u32, height: u32, side: u32) -> LightShrink {
+        LightShrink(bidcad_raytrace::Shrink::new(width, height, side))
+    }
+
+    /// The next rows of the light, eight bytes a pixel.
+    pub fn add(&mut self, light: &[u8]) {
+        self.0.bytes(light);
+    }
+
+    pub fn finish(self) -> Darkroom {
+        Darkroom(bidcad_raytrace::Darkroom::new(self.0.finish()))
     }
 }
 

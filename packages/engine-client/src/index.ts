@@ -3,6 +3,7 @@
 
 export type * from "@bidcad/protocol";
 export { EXT_METHODS, PROTOCOL_VERSION, RESULT_KINDS } from "@bidcad/protocol";
+export { type WorkInfo, type WorkKind, workDone, workUnderWay } from "./activity.ts";
 export {
   CARD_IDLE_MS,
   CardShelf,
@@ -144,8 +145,10 @@ export {
   type PdfRequestOptions,
   placePdfPlan,
 } from "./pdf/reader.ts";
+export { withDpi } from "./png.ts";
 export {
   defaultRenderWorkers,
+  inOnePiece,
   type ProcessorJob,
   Render3dError,
   type Render3dErrorCode,

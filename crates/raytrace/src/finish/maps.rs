@@ -110,8 +110,14 @@ pub(super) fn stops(l: f32) -> f32 {
 
 /// A quarter of the picture's size: the mean light, and the mean of its brightness in stops.
 pub(super) fn small(light: &Light) -> Small {
+    small_rows(light, 0..(light.height as usize).div_ceil(CELL))
+}
+
+/// Some rows of cells of it.
+pub(super) fn small_rows(light: &Light, part: std::ops::Range<usize>) -> Small {
     let (w, h) = (light.width as usize, light.height as usize);
-    Small::of(w.div_ceil(CELL), h.div_ceil(CELL), |x, y| {
+    Small::of(w.div_ceil(CELL), part.end.saturating_sub(part.start), |x, y| {
+        let y = part.start + y;
         let (mut s, mut n) = ([0.0; 4], 0.0);
         for j in y * CELL..((y + 1) * CELL).min(h) {
             for i in x * CELL..((x + 1) * CELL).min(w) {

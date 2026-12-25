@@ -676,6 +676,9 @@ from, as `like` or as they are: `asphalt.wet`, `asphalt.puddles`, `paving.wet`, 
   as base64 `data`, or writes it to `path`. `width`, `height` and `samples` come from the scene when they
   are left out; `time` is the moment in seconds for what moves. Where the program cannot make pictures it
   says how to get one.
+- A picture has exactly the pixels that were asked for: up to 16,384 on a side and 150 million in all (A0 at
+  300 dots per inch); more is refused, never made smaller. One that needs much memory is made in parts, which
+  takes a little longer and gives the same picture. The Render palette does so too, on any computer.
 - A camera keeps how wide it sees. A picture or film narrower than 4:3, for example 1080 x 1920, takes
   the middle of that view, as tall as a 4:3 picture: it does not add sky and ground. Of the 3D view it
   takes the middle of what the view shows. Files for Blender and GLB do the same.

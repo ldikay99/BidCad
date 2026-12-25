@@ -5,6 +5,8 @@ import { longTime } from "./tourVideos.ts";
 
 /** The choices settle this long before the computer is tried again. */
 const PAUSE = 400;
+/** From here on people leave a picture alone, ms. */
+const LONG = 5 * 60_000;
 
 /**
  * Roughly how long the pictures will take with the processor, told before they start. Only the
@@ -47,6 +49,7 @@ export function RenderTime({
   return (
     <p role="status" className="text-xs text-text-dim">
       {t("It will take about {time} with the processor.", { time: longTime(known.ms * pictures, locale) })}
+      {known.ms * pictures > LONG ? ` ${t("Keep this page open until it is ready.")}` : null}
     </p>
   );
 }

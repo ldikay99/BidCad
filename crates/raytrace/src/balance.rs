@@ -16,6 +16,7 @@
 use bidcad_scene::pattern::det::{exp, ln};
 
 use crate::math::V3;
+use crate::tonemap::Seen;
 
 /// How much brighter than the room (as a logarithm) the view out of its windows is on average,
 /// and the share of more than that which is taken away.
@@ -37,12 +38,6 @@ const STEPS: f32 = 1.4;
 /// Range of brightness told apart, as a logarithm around the middle.
 const RANGE: f32 = 9.0;
 
-/// One pixel: its colour and what it is of; `None` for the sky.
-pub(crate) struct Pixel {
-    pub color: V3,
-    pub surface: Option<V3>,
-}
-
 pub(crate) struct Settings {
     /// Share of the light's colour taken away, 0..=1.
     pub white: f32,
@@ -51,49 +46,79 @@ pub(crate) struct Settings {
     pub indoors: bool,
 }
 
-/// Correct `light`, rows of `width` pixels, in place. `outside` tells how much of a pixel looks out
-/// of a window; where that is not known, the bright parts are taken for it.
-pub(crate) fn balance(light: &mut [V3], surfaces: &[Option<V3>], outside: &[f32], width: usize, s: &Settings) {
-    let white = if s.white.is_finite() { s.white.clamp(0.0, 1.0) } else { 0.0 } * if s.indoors { 1.0 } else { OPEN };
-    if white <= 0.0 && !s.even {
-        return;
-    }
-    let pixels: Vec<Pixel> = light.iter().enumerate().map(|(i, c)| Pixel { color: *c, surface: surfaces.get(i).copied().flatten() }).collect();
-    // How much of a pixel is outside, when that is known and there is a room left.
-    let out = |i: usize| outside.get(i).copied().filter(|x| x.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
-    let share = (0..pixels.len()).map(|i| f64::from(out(i))).sum::<f64>() / pixels.len().max(1) as f64;
-    let known = share > 1e-4 && share < 0.9;
-    let Some((base, middle)) = overall(&pixels, width, |i| !known || out(i) < 0.5) else { return };
-    let above = |b: f32| ((b - middle - OTHER.0) / (OTHER.1 - OTHER.0)).clamp(0.0, 1.0);
-    let bright = |b: f32| {
-        let t = above(b);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let part: Vec<f32> = base.iter().enumerate().map(|(i, b)| if known { out(i) } else { bright(*b) }).collect();
-    let gains = if white > 0.0 {
-        let (near, far) = colors(&pixels, &part);
-        // Without light of its own a part follows the rest.
-        let near = near.or(far).unwrap_or(V3::ONE);
-        (gain(near, white), gain(far.unwrap_or(near), white))
-    } else {
-        (V3::ONE, V3::ONE)
-    };
-    // The view as a whole, so that it keeps its own contrast.
-    let view = if known {
-        let (sum, n) = base.iter().zip(&part).fold((0.0, 0.0), |s, (b, w)| (s.0 + f64::from(b * w), s.1 + f64::from(*w)));
-        VIEW_TAKEN * ((sum / n) as f32 - middle - VIEW).max(0.0)
-    } else {
-        0.0
-    };
-    for ((c, b), part) in light.iter_mut().zip(&base).zip(&part) {
-        let mut out = *c * gains.0.lerp(gains.1, *part);
-        if s.even {
-            // (Begins gently.)
-            let over = (*b - middle - FREE).max(0.0);
-            let over = TAKEN * over * over / (over + 0.4);
-            out = out * exp(-if known { view * part + over * (1.0 - part) } else { over });
+/// The correction of a picture: the same numbers for every pixel, whichever part of the picture is there.
+pub(crate) struct Balance(Option<Found>);
+
+struct Found {
+    around: Around,
+    gains: (V3, V3),
+    /// What the view as a whole loses, so that it keeps its own contrast.
+    view: f32,
+    /// It is known what is outside, and there is a room left.
+    known: bool,
+    even: bool,
+}
+
+fn share(outside: f32) -> f32 {
+    if outside.is_finite() { outside.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+fn bright(above: f32) -> f32 {
+    let t = ((above - OTHER.0) / (OTHER.1 - OTHER.0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+impl Balance {
+    /// Measure every `step`-th pixel of every `step`-th row, `width` of them in a row; and their light corrected.
+    pub(crate) fn measure(seen: &[Seen], width: usize, step: usize, s: &Settings) -> (Balance, Vec<V3>) {
+        let white = if s.white.is_finite() { s.white.clamp(0.0, 1.0) } else { 0.0 } * if s.indoors { 1.0 } else { OPEN };
+        let as_it_is = || (Balance(None), seen.iter().map(|p| p.light).collect());
+        if white <= 0.0 && !s.even {
+            return as_it_is();
         }
-        *c = out;
+        let mean = seen.iter().map(|p| f64::from(share(p.outside))).sum::<f64>() / seen.len().max(1) as f64;
+        let known = mean > 1e-4 && mean < 0.9;
+        let Some(around) = Around::new(seen, width, step, |p| !known || share(p.outside) < 0.5) else { return as_it_is() };
+        let middle = around.middle;
+        let base: Vec<f32> = seen.iter().enumerate().map(|(i, p)| around.of(i % width * step, i / width * step, p.light)).collect();
+        let part: Vec<f32> = seen.iter().zip(&base).map(|(p, b)| if known { share(p.outside) } else { bright(b - middle) }).collect();
+        let gains = if white > 0.0 {
+            let (near, far) = colors(seen, &part);
+            // Without light of its own a part follows the rest.
+            let near = near.or(far).unwrap_or(V3::ONE);
+            (gain(near, white), gain(far.unwrap_or(near), white))
+        } else {
+            (V3::ONE, V3::ONE)
+        };
+        let view = if known {
+            let (sum, n) = base.iter().zip(&part).fold((0.0, 0.0), |s, (b, w)| (s.0 + f64::from(b * w), s.1 + f64::from(*w)));
+            VIEW_TAKEN * ((sum / n) as f32 - middle - VIEW).max(0.0)
+        } else {
+            0.0
+        };
+        let found = Found { around, gains, view, known, even: s.even };
+        let after = seen.iter().zip(base.iter().zip(&part)).map(|(p, (b, part))| found.corrected(p.light, *b, *part)).collect();
+        (Balance(Some(found)), after)
+    }
+
+    /// The light of a pixel of the whole picture, corrected.
+    pub(crate) fn apply(&self, x: usize, y: usize, light: V3, outside: f32) -> V3 {
+        let Some(f) = &self.0 else { return light };
+        let base = f.around.of(x, y, light);
+        f.corrected(light, base, if f.known { share(outside) } else { bright(base - f.around.middle) })
+    }
+}
+
+impl Found {
+    fn corrected(&self, light: V3, base: f32, part: f32) -> V3 {
+        let out = light * self.gains.0.lerp(self.gains.1, part);
+        if !self.even {
+            return out;
+        }
+        // (Begins gently.)
+        let over = (base - self.around.middle - FREE).max(0.0);
+        let over = TAKEN * over * over / (over + 0.4);
+        out * exp(-if self.known { self.view * part + over * (1.0 - part) } else { over })
     }
 }
 
@@ -105,7 +130,7 @@ fn gain(light: V3, share: f32) -> V3 {
 
 /// The colour (brightness 1) of the light in the two parts of the picture; `part`: how much of a
 /// pixel belongs to the second.
-fn colors(pixels: &[Pixel], part: &[f32]) -> (Option<V3>, Option<V3>) {
+fn colors(pixels: &[Seen], part: &[f32]) -> (Option<V3>, Option<V3>) {
     let mut sums = [(V3::ZERO, 0.0f32); 2];
     let mut n = 0.0f32;
     for (p, k) in pixels.iter().zip(part) {
@@ -115,7 +140,7 @@ fn colors(pixels: &[Pixel], part: &[f32]) -> (Option<V3>, Option<V3>) {
         if own.max_part() < 0.06 || own.min_part() < 0.01 {
             continue;
         }
-        let l = V3::from([p.color.x / own.x, p.color.y / own.y, p.color.z / own.z]);
+        let l = V3::from([p.light.x / own.x, p.light.y / own.y, p.light.z / own.z]);
         let brightness = l.lum();
         if !(brightness > 1e-9 && brightness.is_finite()) {
             continue;
@@ -131,89 +156,99 @@ fn colors(pixels: &[Pixel], part: &[f32]) -> (Option<V3>, Option<V3>) {
     (near, far)
 }
 
-/// The logarithm of the brightness around every pixel, not across large steps of brightness, and
-/// that of the picture's middle, of the pixels that `count`.
-fn overall(pixels: &[Pixel], width: usize, count: impl Fn(usize) -> bool) -> Option<(Vec<f32>, f32)> {
-    let logs: Vec<f32> = pixels.iter().map(|p| p.color.lum()).map(|l| if l.is_finite() { ln(l.max(1e-12)) } else { 0.0 }).collect();
-    let mut order: Vec<f32> =
-        pixels.iter().zip(&logs).enumerate().filter(|(i, (p, _))| p.color.lum() > 0.0 && count(*i)).map(|(_, (_, l))| *l).collect();
-    if order.is_empty() || width == 0 {
-        return None;
-    }
-    order.sort_unstable_by(f32::total_cmp);
-    let (a, b) = (order.len() / 10, order.len() - order.len() / 4);
-    let part = order.get(a..b.max(a + 1)).unwrap_or(&order);
-    let middle = part.iter().map(|x| f64::from(*x)).sum::<f64>() as f32 / part.len() as f32;
+/// The logarithm of the brightness around the pixels, not across large steps of brightness.
+struct Around {
+    /// That of the picture's middle.
+    middle: f32,
+    /// Pixels of the picture along a cell.
+    cell: f32,
+    size: [usize; 3],
+    grid: Vec<(f32, f32)>,
+}
 
-    let height = pixels.len().div_ceil(width);
-    let cell = (width.max(height) as f32 / CELLS as f32).max(1.0);
-    let size = [(width as f32 / cell) as usize + 2, (height as f32 / cell) as usize + 2, (2.0 * RANGE * STEPS) as usize + 2];
-    let at = |x: usize, y: usize, z: usize| (z * size[1] + y) * size[0] + x;
-    // The cell a value falls in and its share of the next one.
-    let split = |v: f32, n: usize| {
-        let v = v.clamp(0.0, n as f32 - 1.001);
-        (v as usize, v - v.floor())
-    };
-    let place = |i: usize, l: f32| {
-        [
-            split((i % width) as f32 / cell, size[0]),
-            split((i / width) as f32 / cell, size[1]),
-            split((l - middle + RANGE).clamp(0.0, 2.0 * RANGE) * STEPS, size[2]),
-        ]
-    };
-    let corners = |[x, y, z]: [(usize, f32); 3], mut f: Box<dyn FnMut(usize, f32) + '_>| {
-        for k in 0..8usize {
-            let part = |(v, t): (usize, f32), bit: usize| if k >> bit & 1 == 1 { (v + 1, t) } else { (v, 1.0 - t) };
-            let (x, y, z) = (part(x, 0), part(y, 1), part(z, 2));
-            f(at(x.0, y.0, z.0), x.1 * y.1 * z.1);
+fn log(l: f32) -> f32 {
+    if l.is_finite() { ln(l.max(1e-12)) } else { 0.0 }
+}
+
+impl Around {
+    /// The middle is that of the pixels that `count`.
+    fn new(pixels: &[Seen], width: usize, step: usize, count: impl Fn(&Seen) -> bool) -> Option<Around> {
+        let mut order: Vec<f32> = pixels.iter().filter(|p| p.light.lum() > 0.0 && count(p)).map(|p| log(p.light.lum())).collect();
+        if order.is_empty() || width == 0 {
+            return None;
         }
-    };
-    let mut grid = vec![(0f32, 0f32); size.iter().product()];
-    for (i, (l, p)) in logs.iter().zip(pixels).enumerate() {
-        if p.color.lum() > 0.0 {
-            corners(
-                place(i, *l),
-                Box::new(|c, w| {
-                    if let Some(g) = grid.get_mut(c) {
+        order.sort_unstable_by(f32::total_cmp);
+        let (a, b) = (order.len() / 10, order.len() - order.len() / 4);
+        let part = order.get(a..b.max(a + 1)).unwrap_or(&order);
+        let middle = part.iter().map(|x| f64::from(*x)).sum::<f64>() as f32 / part.len() as f32;
+        drop(order);
+
+        let height = pixels.len().div_ceil(width);
+        let cell = (width.max(height) as f32 / CELLS as f32).max(1.0);
+        let size = [(width as f32 / cell) as usize + 2, (height as f32 / cell) as usize + 2, (2.0 * RANGE * STEPS) as usize + 2];
+        let mut out = Around { middle, cell: cell * step as f32, size, grid: vec![(0.0, 0.0); size.iter().product()] };
+        for (i, p) in pixels.iter().enumerate() {
+            let l = p.light.lum();
+            if l > 0.0 {
+                let l = log(l);
+                for (c, w) in out.corners(i % width * step, i / width * step, l) {
+                    if let Some(g) = out.grid.get_mut(c) {
                         *g = (g.0 + w * (l - middle), g.1 + w);
                     }
-                }),
-            );
-        }
-    }
-    let stride = [1, size[0], size[0] * size[1]];
-    for (axis, step) in stride.into_iter().enumerate() {
-        let from = grid.clone();
-        for (i, out) in grid.iter_mut().enumerate() {
-            let k = i / step % size.get(axis).copied().unwrap_or(1);
-            let mut sum = (0.0, 0.0);
-            for (d, w) in [(-2i64, 1.0f32), (-1, 4.0), (0, 6.0), (1, 4.0), (2, 1.0)] {
-                let inside = usize::try_from(k as i64 + d).is_ok_and(|k| Some(&k) < size.get(axis));
-                let g = usize::try_from(i as i64 + d * step as i64).ok().filter(|_| inside).and_then(|j| from.get(j));
-                if let Some(g) = g {
-                    sum = (sum.0 + w * g.0, sum.1 + w * g.1);
                 }
             }
-            *out = (sum.0 / 16.0, sum.1 / 16.0);
         }
+        out.blur();
+        Some(out)
     }
-    let base = logs
-        .iter()
-        .enumerate()
-        .map(|(i, l)| {
-            let mut sum = (0.0, 0.0);
-            corners(
-                place(i, *l),
-                Box::new(|c, w| {
-                    if let Some(g) = grid.get(c) {
+
+    /// The eight cells around a value and its share of each.
+    fn corners(&self, x: usize, y: usize, l: f32) -> [(usize, f32); 8] {
+        // The cell a value falls in and its share of the next one.
+        let split = |v: f32, n: usize| {
+            let v = v.clamp(0.0, n as f32 - 1.001);
+            (v as usize, v - v.floor())
+        };
+        let [nx, ny, nz] = self.size;
+        let (x, y) = (split(x as f32 / self.cell, nx), split(y as f32 / self.cell, ny));
+        let z = split((l - self.middle + RANGE).clamp(0.0, 2.0 * RANGE) * STEPS, nz);
+        std::array::from_fn(|k| {
+            let part = |(v, t): (usize, f32), bit: usize| if k >> bit & 1 == 1 { (v + 1, t) } else { (v, 1.0 - t) };
+            let (x, y, z) = (part(x, 0), part(y, 1), part(z, 2));
+            ((z.0 * ny + y.0) * nx + x.0, x.1 * y.1 * z.1)
+        })
+    }
+
+    fn blur(&mut self) {
+        let stride = [1, self.size[0], self.size[0] * self.size[1]];
+        for (n, step) in self.size.into_iter().zip(stride) {
+            let from = self.grid.clone();
+            for (i, out) in self.grid.iter_mut().enumerate() {
+                let k = i / step % n;
+                let mut sum = (0.0, 0.0);
+                for (d, w) in [(-2i64, 1.0f32), (-1, 4.0), (0, 6.0), (1, 4.0), (2, 1.0)] {
+                    let inside = usize::try_from(k as i64 + d).is_ok_and(|k| k < n);
+                    let g = usize::try_from(i as i64 + d * step as i64).ok().filter(|_| inside).and_then(|j| from.get(j));
+                    if let Some(g) = g {
                         sum = (sum.0 + w * g.0, sum.1 + w * g.1);
                     }
-                }),
-            );
-            if sum.1 > 1e-6 { middle + sum.0 / sum.1 } else { *l }
-        })
-        .collect();
-    Some((base, middle))
+                }
+                *out = (sum.0 / 16.0, sum.1 / 16.0);
+            }
+        }
+    }
+
+    /// Around the pixel (`x`, `y`) of the picture, which has this light.
+    fn of(&self, x: usize, y: usize, light: V3) -> f32 {
+        let l = log(light.lum());
+        let mut sum = (0.0, 0.0);
+        for (c, w) in self.corners(x, y, l) {
+            if let Some(g) = self.grid.get(c) {
+                sum = (sum.0 + w * g.0, sum.1 + w * g.1);
+            }
+        }
+        if sum.1 > 1e-6 { self.middle + sum.0 / sum.1 } else { l }
+    }
 }
 
 #[cfg(test)]
@@ -240,6 +275,21 @@ mod tests {
             }
         }
         out
+    }
+
+    /// As all of a picture is corrected.
+    fn balance(light: &mut Vec<V3>, surfaces: &[Option<V3>], outside: &[f32], width: usize, s: &Settings) {
+        let at = |i: usize| (surfaces.get(i).copied().flatten(), outside.get(i).copied().unwrap_or(0.0));
+        let seen: Vec<Seen> = light.iter().enumerate().map(|(i, l)| Seen { light: *l, surface: at(i).0, outside: at(i).1 }).collect();
+        let (b, after) = Balance::measure(&seen, width, 1, s);
+        // Pixel by pixel it is the same.
+        for (i, p) in seen.iter().enumerate().filter(|_| width > 0) {
+            assert_eq!(
+                <[f32; 3]>::from(b.apply(i % width, i / width, p.light, p.outside)).map(f32::to_bits),
+                <[f32; 3]>::from(after[i]).map(f32::to_bits)
+            );
+        }
+        *light = after;
     }
 
     fn warmth(c: V3) -> f32 {

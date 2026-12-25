@@ -22,8 +22,11 @@ const post = (m: VideoReply, transfer: Transferable[] = []) => scope.postMessage
 class Cancelled extends Error {}
 class GpuFailed extends Error {}
 
-/** A frame that is still not complete after so many tries is taken as it is. */
-const MAX_TRIES = 4000;
+/**
+ * How long an image may take to be complete, ms: the patterns of many materials take a slow computer long. One
+ * with something missing never goes into the video.
+ */
+const LONGEST = 10 * 60_000;
 
 let paused: Promise<void> | null = null;
 let resume: () => void = () => undefined;
@@ -91,14 +94,16 @@ async function draw(m: VideoRequest & { type: "open" }, film: FilmScene, out: Vi
     const placed = performance.now();
     const until = shutterAt(poses, i, film.shutter) ?? new Float64Array(0);
     stage.place(pose, until, i === 0 ? 0 : 1 / m.fps);
-    for (let tries = 0; ; tries++) {
+    for (;;) {
       let complete: boolean;
       try {
         complete = stage.draw();
       } catch (e) {
         throw new GpuFailed(text(e));
       }
-      if (complete || tries >= MAX_TRIES) break;
+      if (complete) break;
+      if (performance.now() - placed > LONGEST)
+        throw new GpuFailed(`image ${i + 1} is still not complete after ten minutes`);
       await breathe();
       await check();
     }

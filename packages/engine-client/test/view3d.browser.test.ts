@@ -11,6 +11,7 @@ import type {
 import { afterEach, describe, expect, it } from "vitest";
 import tiny from "../../../crates/wasm-render/tests/fixtures/tiny.json";
 import { type CanvasOptions, createEngine, type EngineClient } from "../src/client.ts";
+import { Darkroom } from "../src/darkroom/darkroom.ts";
 import { export3d, import3d, packFiles } from "../src/files3d.ts";
 import { memoryJournal } from "../src/journal.ts";
 import { Render3dError, type Render3dOptions, type RenderSource, render3d } from "../src/render3d.ts";
@@ -291,6 +292,22 @@ async function pixels(image: ImageBitmapSource): Promise<Uint8ClampedArray> {
   return g.getImageData(0, 0, b.width, b.height).data;
 }
 
+/** What a print shop reads in the bytes of a PNG or JPEG file. */
+async function dotsPerInch(file: Blob): Promise<number[]> {
+  const view = new DataView(await file.arrayBuffer());
+  // JPEG: the first segment, which says that its numbers are dots per inch.
+  if (view.getUint16(0) === 0xffd8)
+    return view.getUint8(13) === 1 ? [view.getUint16(14), view.getUint16(16)] : [];
+  for (let at = 8; at < view.byteLength; at += view.getUint32(at) + 12) {
+    if (view.getUint32(at + 4) !== 0x70485973) continue;
+    // PNG: `pHYs`, dots per metre.
+    return view.getUint8(at + 16) === 1
+      ? [8, 12].map((i) => Math.round(view.getUint32(at + i) * 0.0254))
+      : [];
+  }
+  return [];
+}
+
 describe("realistic renders", () => {
   it.each([1, 3])("make the native picture, bit for bit, with %i workers", async (workers) => {
     for (const [denoise, expected] of [
@@ -302,6 +319,54 @@ describe("realistic renders", () => {
       expect(hash(await pixels(r.blob))).toBe(expected);
       expect(hash(await pixels(r.image as ImageBitmap))).toBe(expected);
     }
+  });
+
+  it("are the same in parts, where there is too little memory for all of it, and so are their files", async () => {
+    const size = { width: 157, height: 301, samples: 12 };
+    const one = await render3d(engine, { ...size, light: true }).result;
+    // Room for 60 rows, of which half are held.
+    const rows: number[] = [];
+    const job = render3d(engine, { ...size, light: true, memory: 2 * 176 * 157 * 60, previewEveryMs: 1 });
+    job.onProgress((p) => p.rows > (rows.at(-1) ?? 0) && rows.push(p.rows));
+    let previews = 0;
+    job.onPreview((p) => {
+      expect(p.image.width / p.image.height).toBeCloseTo(157 / 301, 1);
+      p.image.close();
+      previews += 1;
+    });
+    const many = await job.result;
+    expect(rows.length).toBeGreaterThan(5);
+    expect(rows.at(-1)).toBe(301);
+    expect(previews).toBeGreaterThan(0);
+    expect(many).toMatchObject({ width: 157, height: 301, image: null });
+    expect(await pixels(many.blob)).toEqual(await pixels(one.blob));
+    // The files that are made of its light, with effects that look at neighbours and at the whole.
+    const room = new Darkroom({ card: false });
+    const [a, b] = [one, many].map((r) => room.open(157, 301, r.light as ArrayBuffer));
+    const [first, second] = [a as number, b as number];
+    const grade = JSON.stringify({ look: "cinema", glow: 60, sharpness: 70, vignette: 50, grain: 40 });
+    for (const options of [
+      { format: "png" },
+      { format: "png", transparent: true, dpi: 300 },
+      { format: "png16", transparent: true, dpi: 300 },
+      { format: "jpeg", quality: 90, dpi: 300 },
+      { format: "webp", quality: 90 },
+    ] as const) {
+      for (const g of ["", grade]) {
+        const [x, y] = await Promise.all([room.file(first, g, options), room.file(second, g, options)]);
+        expect(y.type).toBe(x.type);
+        if ("dpi" in options) for (const f of [x, y]) expect(await dotsPerInch(f)).toEqual([300, 300]);
+        expect(await pixels(y), JSON.stringify(options)).toEqual(await pixels(x));
+      }
+    }
+    expect(await room.automatic(second, "{}")).toBe(await room.automatic(first, "{}"));
+    const [small] = await room.small(second, [grade], 80);
+    expect(small?.height).toBe(80);
+    // One that waits on the disk is as good as one in memory.
+    const before = await pixels(await room.file(first, grade, { format: "png16" }));
+    room.putAside(first);
+    expect(await pixels(await room.file(first, grade, { format: "png16" }))).toEqual(before);
+    room.close();
   });
 
   it("show the picture while it sharpens, and can be cancelled", async () => {

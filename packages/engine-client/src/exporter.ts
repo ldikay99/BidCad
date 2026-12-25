@@ -2,6 +2,7 @@
 // engine commands, and `DrawingExporter`, which starts the export worker on the first export and runs the
 // exports one at a time.
 import type { ErrorInfo, View } from "@bidcad/protocol";
+import { underWay } from "./activity.ts";
 import { ExportError, type ExportErrorCode } from "./errors.ts";
 import type {
   ExportCommand,
@@ -189,6 +190,9 @@ interface Running {
   progress: (p: ExportProgress) => void;
 }
 
+/** Those of `ExportPhase` before it is done. */
+const PHASES = 4;
+
 /**
  * The export worker and the exports it runs, one at a time (later ones wait their turn). Created by
  * `EngineClient.exportDrawing`; usable on its own with any `ExportSource`.
@@ -224,7 +228,22 @@ export class DrawingExporter {
     onProgress?: (p: ExportProgress) => void,
     signal?: AbortSignal,
   ): Promise<ExportResult> {
-    const run = () => this.#export(options, onProgress, signal);
+    const run = async () => {
+      // Each phase that is behind it is a piece of work done.
+      const work = underWay("file");
+      work.plan(PHASES);
+      let phase: ExportPhase | null = null;
+      const told = (p: ExportProgress) => {
+        if (phase !== null && phase !== p.phase) work.step();
+        phase = p.phase;
+        onProgress?.(p);
+      };
+      try {
+        return await this.#export(options, told, signal);
+      } finally {
+        work.end();
+      }
+    };
     const next = this.#queue.then(run, run);
     this.#queue = next.catch(() => undefined);
     return next;

@@ -4,6 +4,7 @@
 // path tracer, image by image: on the graphics card, and on the processor when that cannot. Image `i` shows
 // the tour at exactly `i / fps` seconds. The page only passes images on, a few at a time.
 import type { Film3dFile, View3dStatus } from "@bidcad/protocol";
+import { type Underway, underWay } from "../activity.ts";
 import { ALONE, timesOf } from "../card/alone.ts";
 import type { CardShelf } from "../card/render.ts";
 import { CardCancelled, type CardStage, type CardStageOptions, type CardTask } from "../card/stage.ts";
@@ -54,7 +55,7 @@ export interface VideoOptions {
   /** Images a second (default 30). */
   fps?: number;
   quality?: VideoQuality;
-  /** Only this kind of file; without it, the best one the browser makes. */
+  /** The kind of file (default MP4). A browser that cannot make it says so: it never makes the other one. */
   container?: Container;
   picture?: VideoPicture;
   /** What a quick video leaves out to be made sooner. */
@@ -564,6 +565,7 @@ class Job implements VideoJob {
   #encoding: Encoding | null = null;
   /** Only a few images of it are made. */
   readonly #few: boolean;
+  readonly #work: Underway = underWay("film");
   /** All of the video, also when only a few images of it are made. */
   whole = { frames: 0, seconds: 0 };
   /** When the work on each of the few began, ms since the video was asked for. */
@@ -677,6 +679,7 @@ class Job implements VideoJob {
       p.file = { ...p.file, frames: p.poses.byteLength / (8 * FILM_NUMBERS) };
     }
     this.#prepared = p;
+    this.#work.plan(p.file.frames);
     this.#emit();
     const encoding = await chooseEncoding(
       { ...p.size, fps: p.fps, quality: o.quality ?? "good" },
@@ -685,7 +688,7 @@ class Job implements VideoJob {
     if (!encoding)
       throw new VideoError(
         "unsupported",
-        "This browser cannot encode a video of this size. Choose a smaller one or another browser.",
+        `This browser cannot make ${o.container === "webm" ? "a WebM" : "an MP4"} video of this size. Choose the other kind of file, a smaller size or another browser.`,
       );
     this.#encoding = encoding;
     const realistic = o.picture === "realistic";
@@ -805,6 +808,7 @@ class Job implements VideoJob {
         }
         return;
       case "progress": {
+        if (m.done > this.#done) this.#work.step(m.done - this.#done);
         this.#done = m.done;
         this.#bytes = m.bytes;
         this.#room = m.room;
@@ -878,6 +882,7 @@ class Job implements VideoJob {
   }
 
   #end(state: VideoState): void {
+    this.#work.end();
     this.#clock(false);
     this.#o.signal?.removeEventListener("abort", this.#abort);
     this.#set(state);

@@ -8,20 +8,21 @@ use bidcad_scene::picture_looks::whole;
 use bidcad_scene::{Scene, SceneCamera};
 
 use crate::accel::Accel;
+use crate::balance::{self, Balance};
 use crate::bytes::{scene_from_bytes, scene_to_bytes};
 use crate::camera::{Lens, exterior_camera, look_at};
 use crate::conduct::{Conductor, tiles};
 use crate::denoise::Noisy;
 use crate::film::{Film, GUIDE_SAMPLES, MAX_SAMPLES, SUMS, Sample, Tile, TileSamples};
-use crate::finish::{self, Darkroom, Light};
+use crate::finish::{self, Darkroom, Light, Strips};
 use crate::flat::{Reader, Source, Writer, words};
 use crate::lights::Outlook;
 use crate::math::V3;
 use crate::memory::{Memory, Patch, Spot};
 use crate::sampler::Sampler;
-use crate::tonemap;
+use crate::tonemap::{self, Seen};
 use crate::tracer::{BRANCHES, Limits, Path, Work, World};
-use crate::{Environment, Error, Exposure, Image, Lamps, Options, balance, denoise};
+use crate::{Environment, Error, Exposure, Image, Lamps, Options, denoise};
 
 /// Pixels along one side of the tiles of [`Renderer::jobs`].
 pub const TILE: u32 = 32;
@@ -34,6 +35,9 @@ const CLEAN_ENOUGH_ALONE: f32 = 0.004;
 const MAX_TRIANGLES: usize = 100_000_000;
 /// Size of the trial picture that finds the light level.
 const TRIAL: (u32, u32, u32) = (40, 24, 4);
+/// Most pixels that the light of a picture is measured on. Of larger pictures it is every second one, or every
+/// third, along both sides.
+const MEASURED: usize = 1 << 22;
 
 /// One piece of work: a part of the image and the samples to take there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,7 +153,7 @@ impl Developer {
 
 fn check(o: &Options) -> Result<(), Error> {
     let (w, h) = (o.width, o.height);
-    if w.max(h) > crate::film::MAX_SIDE || u64::from(w) * u64::from(h) > crate::film::MAX_PIXELS || w == 0 || h == 0 {
+    if w.max(h) > crate::film::MAX_SIDE || w == 0 || h == 0 {
         return Err(Error::Size { width: w, height: h });
     }
     if o.samples == 0 || o.samples > MAX_SAMPLES { Err(Error::Samples(o.samples)) } else { Ok(()) }
@@ -282,12 +286,18 @@ impl Developer {
     /// The whole image as work for any number of workers, coarse first: after each round of tiles
     /// every pixel has the same number of samples, so the picture can be shown.
     pub fn jobs(&self) -> Vec<Job> {
+        self.jobs_of(0..self.options.height)
+    }
+
+    /// Those of some rows; the first must be one of a tile.
+    pub(crate) fn jobs_of(&self, rows: Range<u32>) -> Vec<Job> {
         let o = &self.options;
         let mut out = Vec::new();
         let (mut from, mut take) = (0, 1u32);
         while from < o.samples {
             let to = from.saturating_add(take).min(o.samples);
-            out.extend(tiles(o.width, o.height).map(|tile| Job { tile, samples: from..to }));
+            let tiles = tiles(o.width, rows.end.saturating_sub(rows.start)).map(|t| Tile { y: t.y + rows.start, ..t });
+            out.extend(tiles.map(|tile| Job { tile, samples: from..to }));
             from = to;
             take = (from).clamp(1, 16);
         }
@@ -307,25 +317,37 @@ impl Developer {
         self.develop(film, self.options.denoise)
     }
 
-    /// How much of every pixel looks out of the building through a window, or at the sky, for a
+    /// How much of a pixel of the film looks out of the building through a window, or at the sky, for a
     /// camera inside; nothing for one outside.
-    fn outside(&self, film: &Film) -> Vec<f32> {
+    fn outside(&self, film: &Film, x: usize, y: usize) -> f32 {
         if !self.indoors {
-            return Vec::new();
+            return 0.0;
         }
-        let (w, h) = (film.width as usize, film.height as usize);
-        let mut out = vec![0f32; w * h];
-        denoise::rows(&mut out, w, |y, row| {
-            for (x, out) in row.iter_mut().enumerate() {
-                let i = y * w + x;
-                let n = f64::from(film.counts.get(i).map_or(1, |c| c[0].max(1)));
-                let far = (film.sums.get(i * SUMS + SUMS - 1).copied().unwrap_or(0.0) / n) as f32;
-                for (a, b) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-                    let (o, d) = self.lens.ray((x as f32 + a) / w as f32, (y as f32 + b) / h as f32);
-                    if far > 5e3 || self.windows.iter().any(|p| p.crossed(o, d, far)) {
-                        *out += 0.25;
-                    }
-                }
+        let far = depth(film, film.at(x, y), 0.0);
+        let mut out = 0.0;
+        for (a, b) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+            let (o, d) = self.lens.ray((x as f32 + a) / film.width as f32, (y as f32 + b) / film.whole as f32);
+            if far > 5e3 || self.windows.iter().any(|p| p.crossed(o, d, far)) {
+                out += 0.25;
+            }
+        }
+        out
+    }
+
+    /// What the light is measured on, of some rows of the film without noise: [`step`] pixels apart.
+    pub(crate) fn seen(&self, film: &Film, light: &[V3], part: Range<u32>) -> Vec<Seen> {
+        let (w, step) = (film.width as usize, step(film.width, film.whole));
+        let (from, across) = ((part.start as usize).next_multiple_of(step), w.div_ceil(step));
+        let mut out = vec![Seen::default(); (part.end as usize).saturating_sub(from).div_ceil(step) * across];
+        denoise::rows(&mut out, across, |row, out| {
+            let y = from + row * step;
+            for (i, o) in out.iter_mut().enumerate() {
+                let x = i * step;
+                *o = Seen {
+                    light: light.get((y - part.start as usize) * w + x).copied().unwrap_or_default(),
+                    surface: denoise::surface(film, film.at(x, y)),
+                    outside: self.outside(film, x, y),
+                };
             }
         });
         out
@@ -337,18 +359,18 @@ impl Developer {
     }
 
     fn clean(&self, film: &Film, clean: bool) -> Result<Vec<V3>, Error> {
-        if (film.width, film.height) != (self.options.width, self.options.height) {
+        if (film.width, film.height, film.whole) != (self.options.width, self.options.height, self.options.height) {
             return Err(Error::Tile);
         }
         Ok(if clean { Noisy::of(film, 0..film.height).cleaned(0..film.height as usize) } else { denoise::colors(film) })
     }
 
     /// The picture of the light of a film of any size.
-    pub(crate) fn picture(&self, film: &Film, mut light: Vec<V3>) -> Image {
-        let k = self.expose(film, &mut light);
+    pub(crate) fn picture(&self, film: &Film, light: Vec<V3>) -> Image {
+        let (light, k) = self.exposed(film, light);
         let (width, height) = (film.width, film.height);
-        if !whole(&self.grade).is_plain() {
-            let kept = self.keep(film, &light, k);
+        if !self.is_plain() {
+            let kept = keep(film, &light, k);
             return Image { width, height, rgba: Darkroom::new(kept).picture(&self.grade, 0) };
         }
         let mut rgba = vec![0; light.len() * 4];
@@ -358,32 +380,46 @@ impl Developer {
         Image { width, height, rgba }
     }
 
-    /// Balance the light; the factor that exposes it.
-    fn expose(&self, film: &Film, light: &mut [V3]) -> f32 {
+    /// The light becomes a picture by the film alone.
+    pub(crate) fn is_plain(&self) -> bool {
+        whole(&self.grade).is_plain()
+    }
+
+    /// The numbers that balance and expose a picture of this size, from what [`Developer::seen`] gave of all its
+    /// rows, and that light balanced.
+    pub(crate) fn look(&self, seen: &[Seen], width: u32, height: u32) -> (Look, Vec<V3>) {
         let settings = balance::Settings {
             white: self.options.white_balance,
             even: self.options.even_light && self.options.exposure == Exposure::Automatic,
             indoors: self.indoors,
         };
-        let (surfaces, outside) = (denoise::surfaces(film), self.outside(film));
-        balance::balance(light, &surfaces, &outside, film.width as usize, &settings);
+        let step = step(width, height);
+        let (balance, light) = Balance::measure(seen, (width as usize).div_ceil(step), step, &settings);
         let k = match self.options.exposure {
             Exposure::Fixed => tonemap::FIXED * self.level,
             Exposure::Automatic => {
                 let scene: Vec<V3> = light.iter().map(|c| *c * self.level).collect();
-                let room = self.indoors.then(|| tonemap::for_a_room(&scene, &surfaces, &outside)).flatten();
+                let room = self.indoors.then(|| tonemap::for_a_room(&scene, seen)).flatten();
                 room.unwrap_or_else(|| tonemap::automatic(&scene)) * self.level
             }
         };
-        k * self.exposure
+        (Look { balance, k: k * self.exposure }, light)
     }
 
-    fn keep(&self, film: &Film, light: &[V3], k: f32) -> Light {
-        Light::new(film.width, film.height, |i| {
-            let n = f64::from(film.counts.get(i).map_or(1, |c| c[0].max(1)));
-            let far = (film.sums.get(i * SUMS + SUMS - 1).copied().unwrap_or(1e4 * n) / n) as f32;
-            (light.get(i).copied().unwrap_or_default() * k, finish::covered(far))
-        })
+    /// Balance the light; the factor that exposes it.
+    fn exposed(&self, film: &Film, mut light: Vec<V3>) -> (Vec<V3>, f32) {
+        let seen = self.seen(film, &light, 0..film.height);
+        let (look, same) = self.look(&seen, film.width, film.height);
+        if same.len() == light.len() {
+            return (same, look.k);
+        }
+        drop((seen, same));
+        denoise::rows(&mut light, film.width as usize, |y, row| {
+            for (x, c) in row.iter_mut().enumerate() {
+                *c = look.balance.apply(x, y, *c, self.outside(film, x, y));
+            }
+        });
+        (light, look.k)
     }
 
     /// The light of the picture of [`Developer::develop`], to be made into pictures later.
@@ -391,9 +427,24 @@ impl Developer {
         Ok(self.kept(film, self.clean(film, clean)?))
     }
 
-    pub(crate) fn kept(&self, film: &Film, mut light: Vec<V3>) -> Light {
-        let k = self.expose(film, &mut light);
-        self.keep(film, &light, k)
+    pub(crate) fn kept(&self, film: &Film, light: Vec<V3>) -> Light {
+        let (light, k) = self.exposed(film, light);
+        keep(film, &light, k)
+    }
+
+    /// Rows of the film without noise, before the picture is exposed: [`RAW`] bytes a pixel, for [`Look`].
+    pub(crate) fn raw(&self, film: &Film, light: &[V3], part: Range<u32>) -> Vec<u8> {
+        let w = film.width as usize;
+        let mut out = vec![[0u8; RAW]; light.len()];
+        denoise::rows(&mut out, w, |row, out| {
+            let y = part.start as usize + row;
+            for (x, (o, c)) in out.iter_mut().zip(light.get(row * w..).unwrap_or_default()).enumerate() {
+                let covered = finish::half(finish::covered(depth(film, film.at(x, y), 1e4)));
+                let words = [c.x.to_bits(), c.y.to_bits(), c.z.to_bits(), u32::from(covered) | ((self.outside(film, x, y) * 4.0) as u32) << 16];
+                o.as_chunks_mut::<4>().0.iter_mut().zip(words).for_each(|(o, w)| *o = w.to_le_bytes());
+            }
+        });
+        out.into_flattened()
     }
 
     /// What is done with the light of the pictures.
@@ -404,6 +455,54 @@ impl Developer {
     pub fn set_grade(&mut self, g: Grade3d) {
         self.grade = g;
     }
+}
+
+/// Bytes of a pixel that waits for the rest of its picture: its light, how much of it shows something (half a
+/// float), and how many quarters of it are outside.
+pub const RAW: usize = 16;
+
+/// How the light of one picture is balanced and exposed.
+pub(crate) struct Look {
+    balance: Balance,
+    k: f32,
+}
+
+impl Look {
+    /// Rows from `first` on of what [`Developer::raw`] made: `f` for every pixel with its light, balanced but not
+    /// exposed, the factor that exposes it, and how much of it shows something.
+    pub(crate) fn rows<T: Send + Clone + Default>(&self, raw: &[u8], width: u32, first: u32, f: impl Fn(V3, f32, u16) -> T + Sync + Send) -> Vec<T> {
+        let w = width.max(1) as usize;
+        let raw = raw.as_chunks::<RAW>().0;
+        let mut out = vec![T::default(); raw.len()];
+        denoise::rows(&mut out, w, |row, out| {
+            for (x, (o, b)) in out.iter_mut().zip(raw.get(row * w..).unwrap_or_default()).enumerate() {
+                let [r, g, b, rest] = words::<4, RAW>(b);
+                let light = V3::from([r, g, b].map(f32::from_bits));
+                let outside = (rest >> 16) as f32 * 0.25;
+                *o = f(self.balance.apply(x, first as usize + row, light, outside), self.k, rest as u16);
+            }
+        });
+        out
+    }
+}
+
+/// How far apart the pixels are that a picture of this size is measured on.
+fn step(width: u32, height: u32) -> usize {
+    let mut n = 1;
+    while (width as usize).div_ceil(n) * (height as usize).div_ceil(n) > MEASURED {
+        n += 1;
+    }
+    n
+}
+
+/// How far away what a pixel of the film shows is on average; `none` where it holds no such pixel.
+fn depth(film: &Film, i: usize, none: f64) -> f32 {
+    let n = f64::from(film.counts.get(i).map_or(1, |c| c[0].max(1)));
+    (film.sums.get(i * SUMS + SUMS - 1).copied().unwrap_or(none * n) / n) as f32
+}
+
+fn keep(film: &Film, light: &[V3], k: f32) -> Light {
+    Light::new(film.width, film.height, |i| (light.get(i).copied().unwrap_or_default() * k, finish::covered(depth(film, i, 1e4))))
 }
 
 impl Renderer {
@@ -512,16 +611,58 @@ fn tent(u: f32) -> f32 {
 /// Render the whole image, on `options.threads` cores where there are threads. `progress` gets
 /// the finished share, 0 to 1, now and then, and stops the render by returning false.
 pub fn render(scene: Arc<Scene>, options: Options, progress: &(dyn Fn(f32) -> bool + Sync)) -> Result<Image, Error> {
-    let denoise = options.denoise;
-    here(options, move |o| Ok(trace(scene, o, progress)?.image(denoise)))
+    here(options, move |o| image(scene, o, progress, IN_ONE_PIECE))
+}
+
+fn image(scene: Arc<Scene>, o: Options, progress: &(dyn Fn(f32) -> bool + Sync), in_one_piece: u32) -> Result<Image, Error> {
+    let (width, height, denoise) = (o.width, o.height, o.denoise);
+    let (c, raw) = trace(scene, o, progress, in_one_piece)?;
+    if raw.is_empty() {
+        return Ok(c.image(denoise));
+    }
+    let grade = c.developer().grade().clone();
+    let mut strips = Strips::new(width, height, false);
+    let graded = c.graded();
+    if graded && Strips::surveys(&grade) {
+        in_strips(&raw, width).for_each(|(y, r)| strips.survey(&c.rows(y, r)));
+    }
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for (y, r) in in_strips(&raw, width) {
+        rgba.extend(if graded { strips.picture(&c.rows(y, r), &grade, 0) } else { c.plain(y, r) });
+    }
+    Ok(Image { width, height, rgba })
+}
+
+/// A few rows at a time of what [`Conductor::finished`] gave, each with the first of them.
+fn in_strips(raw: &[u8], width: u32) -> impl Iterator<Item = (u32, &[u8])> {
+    const ROWS: usize = 128;
+    raw.chunks(ROWS * width as usize * RAW).enumerate().map(|(i, r)| ((i * ROWS) as u32, r))
 }
 
 /// The light of the picture [`render`] makes: any number of pictures can be made of it
 /// ([`Darkroom`]) without tracing again.
 pub fn render_light(scene: Arc<Scene>, options: Options, progress: &(dyn Fn(f32) -> bool + Sync)) -> Result<Light, Error> {
-    let denoise = options.denoise;
-    here(options, move |o| Ok(trace(scene, o, progress)?.light(denoise)))
+    here(options, move |o| light(scene, o, progress, IN_ONE_PIECE))
 }
+
+fn light(scene: Arc<Scene>, o: Options, progress: &(dyn Fn(f32) -> bool + Sync), in_one_piece: u32) -> Result<Light, Error> {
+    let (width, height, denoise) = (o.width, o.height, o.denoise);
+    let (c, raw) = trace(scene, o, progress, in_one_piece)?;
+    if raw.is_empty() {
+        return Ok(c.light(denoise));
+    }
+    let mut bytes = Vec::with_capacity(raw.len() / 2);
+    in_strips(&raw, width).for_each(|(y, r)| bytes.extend(c.rows(y, r)));
+    drop(raw);
+    Light::from_bytes(width, height, &bytes).ok_or(Error::Size { width, height })
+}
+
+/// Pixels of a picture that is gathered in one piece. A larger one is made in parts of half as many: it is the
+/// same picture and takes a tenth of the memory.
+const IN_ONE_PIECE: u32 = 12_000_000;
+/// Most pixels of a picture that is made here as a whole: A0 at 300 dpi. While it is made it takes [`RAW`] bytes
+/// for each.
+const AT_MOST: u64 = 150_000_000;
 
 /// With as many threads as the options say.
 fn here<T: Send>(options: Options, work: impl FnOnce(Options) -> Result<T, Error> + Send) -> Result<T, Error> {
@@ -535,19 +676,34 @@ fn here<T: Send>(options: Options, work: impl FnOnce(Options) -> Result<T, Error
     work(options)
 }
 
-fn trace(scene: Arc<Scene>, options: Options, progress: &(dyn Fn(f32) -> bool + Sync)) -> Result<Conductor, Error> {
+/// All the work of a picture. The bytes are what is finished of one made in parts ([`Conductor::finished`]).
+fn trace(scene: Arc<Scene>, options: Options, progress: &(dyn Fn(f32) -> bool + Sync), in_one_piece: u32) -> Result<(Conductor, Vec<u8>), Error> {
+    let (width, height) = (options.width, options.height);
+    if u64::from(width) * u64::from(height) > AT_MOST {
+        return Err(Error::Size { width, height });
+    }
     if !progress(0.0) {
         return Err(Error::Cancelled);
     }
     let mut r = Renderer::new(scene, options)?;
-    let mut c = Conductor::new(r.developer().clone())?;
+    let (developer, o) = (r.developer().clone(), &r.developer().options);
+    let large = u64::from(o.width) * u64::from(o.height) > u64::from(in_one_piece);
+    let mut c = if large { Conductor::in_parts(developer, in_one_piece / 2 / o.width.max(1))? } else { Conductor::new(developer)? };
+    let mut raw = Vec::with_capacity(if large { o.width as usize * o.height as usize * RAW } else { 0 });
     loop {
         let round = c.next_round()?;
+        if large {
+            raw.extend(c.finished());
+        }
         if let Some(l) = &round.light {
             r.remember(l)?;
         }
         if round.tasks.is_empty() {
-            return Ok(c);
+            if large {
+                c.settle();
+                raw.extend(c.finished());
+            }
+            return Ok((c, raw));
         }
         for batch in round.tasks.chunks(64) {
             #[cfg(not(target_arch = "wasm32"))]
@@ -594,6 +750,26 @@ impl Default for Options {
             remember: true,
             clamp: true,
             threads: 4,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_picture_is_the_same_as_in_one_piece() {
+        let look = Grade3d { glow: 60.0, vignette: 40.0, grain: 30.0, sharpness: 50.0, ..Grade3d::default() };
+        for grade in [Grade3d::default(), look] {
+            let settings = bidcad_doc::Scene3d { grade, ..Default::default() };
+            let scene = Arc::new(Scene { settings, ..Scene::default() });
+            let o = Options { width: 70, height: 300, samples: 2, threads: 2, ..Options::default() };
+            let one = |all: u32| {
+                let (s, go) = (scene.clone(), |_| true);
+                here(o.clone(), move |o| Ok((image(s.clone(), o.clone(), &go, all)?, light(s, o, &go, all)?.bytes()))).unwrap()
+            };
+            assert!(one(1000) == one(u32::MAX));
         }
     }
 }

@@ -4,6 +4,7 @@
 //
 // Images go straight to the file; only a few numbers for each stay in memory. Times are counted in
 // ticks of 1/(fps * TICKS) s, so N images at F a second last N/F seconds exactly.
+import { av1Config, vp9Config } from "./decoder.ts";
 import { colorOf, type Description, type Muxer, macTime, type Packet, type Track } from "./muxer.ts";
 import type { Sink } from "./sink.ts";
 
@@ -68,6 +69,8 @@ export class Mp4Muxer implements Muxer {
   readonly #sink: Sink;
   readonly #track: Track;
   #about: Description = { bytes: null, color: colorOf(null) };
+  /** The first image, until it is known what is in the others. */
+  #first: Uint8Array | null = null;
   readonly #sizes: number[] = [];
   readonly #order: number[] = [];
   readonly #keys: number[] = [];
@@ -81,7 +84,8 @@ export class Mp4Muxer implements Muxer {
   }
 
   async #begin(): Promise<void> {
-    const brand = this.#track.codec.startsWith("av01") ? "av01" : "avc1";
+    const kind = this.#track.codec.slice(0, 4);
+    const brand = kind === "vp09" ? "" : kind;
     await this.#sink.write(box("ftyp", text("isom"), u32(0x200), text(`isomiso2${brand}mp41`)));
     this.#data = this.#sink.length;
     // Size 1: the real one follows in eight bytes.
@@ -91,6 +95,7 @@ export class Mp4Muxer implements Muxer {
   async add(p: Packet, about: Description | null): Promise<void> {
     if (this.#sizes.length === 0) await this.#begin();
     if (about && this.#about.bytes === null) this.#about = about;
+    if (this.#first === null) this.#first = p.data;
     if (p.key) this.#keys.push(this.#sizes.length + 1);
     const chunk = this.#chunks.at(-1);
     if (!chunk || chunk.images >= Math.min(MAX_CHUNK_IMAGES, Math.max(1, Math.round(this.#track.fps))))
@@ -154,9 +159,15 @@ export class Mp4Muxer implements Muxer {
 
   #stbl(): Uint8Array {
     const { width, height, codec } = this.#track;
-    const av1 = codec.startsWith("av01");
-    const config = box(av1 ? "av1C" : "avcC", this.#about.bytes ?? new Uint8Array(0));
+    const kind = codec.slice(0, 4);
     const c = this.#about.color;
+    const first = this.#first ?? new Uint8Array(0);
+    const config =
+      kind === "vp09"
+        ? full("vpcC", 1, 0, vp9Config(codec, c))
+        : kind === "av01"
+          ? box("av1C", this.#about.bytes ?? av1Config(codec, first))
+          : box("avcC", this.#about.bytes ?? new Uint8Array(0));
     const colr = box(
       "colr",
       text("nclx"),
@@ -166,7 +177,7 @@ export class Mp4Muxer implements Muxer {
       c.full ? 0x80 : 0,
     );
     const entry = box(
-      av1 ? "av01" : "avc1",
+      kind,
       new Uint8Array(6),
       u16(1),
       new Uint8Array(16),

@@ -8,6 +8,7 @@ import {
   type RenderDevice,
   renderPicture,
   type StateDelta,
+  withDpi,
 } from "@bidcad/engine-client";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { activeDocument, type EngineSession } from "../../engine/index.ts";
@@ -58,6 +59,14 @@ export interface PictureRequest {
   dpi?: number | null;
 }
 
+/** The picture is there, but not the light it was made of. */
+export class LightLost extends Error {
+  override readonly name = "LightLost";
+  constructor() {
+    super("The light of this picture is gone: render it again for 16 bits or a transparent sky.");
+  }
+}
+
 export interface RenderState {
   pictures: readonly RenderPicture[];
 }
@@ -86,10 +95,15 @@ export interface RenderQueue {
 
 /** How many finished pictures are kept. */
 const KEPT = 12;
-/** The light of pictures takes eight bytes a pixel; of the oldest it is given up beyond this. */
+/** The light of pictures takes eight bytes a pixel; that of the oldest goes to the disk beyond this. */
 const LIGHT_BYTES = 256 * 1024 * 1024;
 /** Longest side of a picture in its card, twice for fine screens. */
 const SMALL = 800;
+/** Pictures of more pixels are never shown whole: opened, they take four bytes for each. */
+const LARGE = 1.2e7;
+
+/** Whether only a small copy of it is shown (`small`), once that is there. */
+export const isLarge = (p: { width: number; height: number }): boolean => p.width * p.height > LARGE;
 
 /** Commands that move the view, write a file or change the colour of pictures: the model is as it was. */
 const VIEW_COMMAND = /^(view3d|render\.(grade|look)$|-?view$|zoom|pan$|camera$|regen|redraw|q?save|saveas)/i;
@@ -158,16 +172,39 @@ export function createRenderQueue(
     if (p.result !== null) URL.revokeObjectURL(p.result.url);
   };
 
-  /** Give up the light of the oldest pictures when it is more than this computer should hold. */
+  /** Put the light of the oldest pictures aside when it is more than this computer should hold. */
   const spare = () => {
     let bytes = 0;
     for (const p of [...store.getState().pictures].reverse()) {
       if (p.kept === null || p.result === null) continue;
       bytes += p.result.width * p.result.height * 8;
-      if (bytes <= LIGHT_BYTES) continue;
-      darkroom.forget(p.kept);
-      patch(p.id, { kept: null });
+      if (bytes > LIGHT_BYTES) darkroom.putAside(p.kept);
     }
+  };
+
+  /** A small copy with the grade it has now, where the picture itself does not show it or is large. */
+  const show = (id: number) => {
+    const picture = find(id);
+    if (picture === undefined || picture.kept === null || picture.result === null) return;
+    const { grade } = picture;
+    if (grade === picture.result.grade && !isLarge(picture.result)) {
+      picture.small?.close();
+      patch(id, { small: null });
+      return;
+    }
+    darkroom.small(picture.kept, [grade], SMALL).then(
+      ([image]) => {
+        const now = find(id);
+        if (image === undefined) return;
+        if (now?.grade !== grade || now.kept === null) {
+          image.close();
+          return;
+        }
+        now.small?.close();
+        patch(id, { small: image });
+      },
+      () => undefined,
+    );
   };
 
   const next = () => {
@@ -205,6 +242,7 @@ export function createRenderQueue(
           grade,
           kept: light === null ? null : darkroom.open(width, height, light),
         });
+        if (isLarge({ width, height })) show(picture.id);
         spare();
         done();
       },
@@ -227,7 +265,12 @@ export function createRenderQueue(
     darkroom,
     async file({ result, kept, grade, dpi }, type, quality, transparent = false) {
       if (result === null) throw new Error("The picture is not finished.");
-      if (kept === null) return encodePicture(result.blob, type, quality);
+      if (kept === null) {
+        // Without its light it cannot be all that was chosen: that is said, and nothing else is written.
+        if (type === "png16" || transparent) throw new LightLost();
+        const file = await encodePicture(result.blob, type, quality);
+        return dpi ? withDpi(file, dpi) : file;
+      }
       const plain = type === "png" && grade === result.grade && dpi === null && !transparent;
       if (plain) return result.blob;
       return darkroom.file(kept, grade, { format: type, quality, transparent, ...(dpi ? { dpi } : {}) });
@@ -245,24 +288,7 @@ export function createRenderQueue(
       const picture = find(id);
       if (picture === undefined || picture.kept === null || picture.grade === grade) return;
       patch(id, { grade });
-      if (grade === picture.result?.grade) {
-        picture.small?.close();
-        patch(id, { small: null });
-        return;
-      }
-      darkroom.small(picture.kept, [grade], SMALL).then(
-        ([image]) => {
-          const now = find(id);
-          if (image === undefined) return;
-          if (now?.grade !== grade || now.kept === null) {
-            image.close();
-            return;
-          }
-          now.small?.close();
-          patch(id, { small: image });
-        },
-        () => undefined,
-      );
+      show(id);
     },
     add(requests) {
       const drawing = drawingOf(session.store.getState());

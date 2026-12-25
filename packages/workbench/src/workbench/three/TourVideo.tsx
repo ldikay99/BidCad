@@ -1,4 +1,5 @@
 import {
+  type Container,
   stepOptions,
   VIDEO_STEPS,
   VideoError,
@@ -22,6 +23,7 @@ import { TourVideoCard } from "./TourVideoCard.tsx";
 import type { Tour } from "./tourData.ts";
 import { type VideoFormat, videoFormat } from "./tourFormat.ts";
 import {
+  CONTAINERS,
   FPS,
   type Fps,
   SHUTTERS,
@@ -37,6 +39,8 @@ import { chooseVideoFile, isRunning, longTime, tourVideosOf } from "./tourVideos
 /** Samples of each pixel of a realistic image: the images of a video help each other, so few are enough. */
 const SAMPLES = 2;
 
+/** Names of formats are the same in every language. */
+const KINDS: Readonly<Record<Container, string>> = { mp4: "MP4", webm: "WebM" };
 /** The motion blur the quality has. */
 const USUAL = "usual";
 /** The person may go through the qualities: only the one they stay with is tried, ms. */
@@ -123,11 +127,13 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
     let live = true;
     setFormat(null);
     if (!fits) return;
-    void videoFormat({ width, height, fps: s.fps, quality: s.quality }).then((f) => live && setFormat(f));
+    void videoFormat({ width, height, fps: s.fps, quality: s.quality }, s.container).then(
+      (f) => live && setFormat(f),
+    );
     return () => {
       live = false;
     };
-  }, [width, height, fits, s.fps, s.quality]);
+  }, [width, height, fits, s.fps, s.quality, s.container]);
   // It opens below the stops, and what the browser can make comes a moment later, above the button.
   const known = useRef(false);
   useEffect(() => {
@@ -184,6 +190,7 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
     ...size,
     fps: s.fps,
     quality: s.quality,
+    container: s.container,
     ...usual,
     motionBlur: s.shutter ?? usual.motionBlur,
     samples: SAMPLES,
@@ -286,6 +293,15 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
           className="w-full"
         />
       </Field>
+      <Field label={t("File type")}>
+        <Select
+          aria-label={t("File type")}
+          value={s.container}
+          onValueChange={(v) => prefs.setState({ container: v as Container })}
+          options={CONTAINERS.map((v) => ({ value: v, label: KINDS[v] }))}
+          className="w-full"
+        />
+      </Field>
       <details className="rounded-bc border border-panel-border px-2 py-1">
         <summary className="cursor-default font-semibold">{t("More")}</summary>
         <div className="flex flex-col gap-2 py-2">
@@ -342,9 +358,19 @@ function Choices({ tour, below }: { tour: Tour; below: boolean }) {
           {whyNoTime(measured.failure.error)}
         </p>
       ) : null}
-      {!fits || format?.container === null ? (
+      {!fits ? (
         <p role="alert" className="text-xs text-danger">
           {t("This browser cannot make a video of this size. Choose a smaller one.")}
+        </p>
+      ) : format?.container === null ? (
+        <p role="alert" className="text-xs text-danger">
+          {t(
+            "This browser cannot make {kind} like this. Choose {other}, a smaller size or fewer images a second.",
+            {
+              kind: KINDS[s.container],
+              other: KINDS[s.container === "mp4" ? "webm" : "mp4"],
+            },
+          )}
         </p>
       ) : null}
       <Button

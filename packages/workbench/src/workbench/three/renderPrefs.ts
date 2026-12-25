@@ -10,7 +10,7 @@ import { safeStorage } from "../../state/ui.ts";
 import { FILE_TYPES, type FileType } from "./fileTypes.ts";
 import { DEFAULT_PATTERN, PATTERN_LIMIT } from "./pictureNames.ts";
 import {
-  fits,
+  inParts,
   MAX_SIDE,
   MIN_SIDE,
   pixels,
@@ -68,13 +68,13 @@ interface Remembered {
   dpi: number;
 }
 
-/** The picture the choices make: its pixels, and whether this computer can render it. */
+/** The picture the choices make: its pixels, and whether this computer makes it in parts. */
 export function chosenPicture(
   s: Pick<Remembered, "shape" | "turned" | "custom" | "resolution" | "quality"> & { view: Size | null },
 ) {
   const resolution = resolutionOf(s, s.resolution, s.quality);
   const size = pixels(s, resolution);
-  return { resolution, size, fits: fits(size) };
+  return { resolution, size, parts: inParts(size) };
 }
 
 /** The dots per inch the chosen picture is made for; `null`: it is for the screen. */

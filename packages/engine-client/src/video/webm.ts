@@ -4,6 +4,7 @@
 //
 // Clusters go straight to the file as they fill. Times are whole milliseconds, as WebM wants them, each
 // rounded from the image's exact time, so they never drift.
+import { av1Config } from "./decoder.ts";
 import { colorOf, type Description, type Muxer, type Packet, type Track } from "./muxer.ts";
 import { join, type Sink } from "./sink.ts";
 
@@ -81,7 +82,7 @@ export class WebmMuxer implements Muxer {
     return el(0x114d9b74, entry(INFO, info), entry(TRACKS, tracks), entry(CUES, cues));
   }
 
-  async #begin(about: Description | null): Promise<void> {
+  async #begin(about: Description | null, first: Uint8Array): Promise<void> {
     const { width, height, fps, codec } = this.#track;
     const head = el(
       0x1a45dfa3,
@@ -116,7 +117,7 @@ export class WebmMuxer implements Muxer {
         uint(0x9c, 0),
         uint(0x83, 1),
         str(0x86, av1 ? "V_AV1" : "V_VP9"),
-        ...(about?.bytes && av1 ? [el(0x63a2, about.bytes)] : []),
+        ...(av1 ? [el(0x63a2, about?.bytes ?? av1Config(codec, first))] : []),
         uint(0x23e383, Math.round(1e9 / fps)),
         el(0xe0, uint(0xb0, width), uint(0xba, height), color),
       ),
@@ -138,7 +139,7 @@ export class WebmMuxer implements Muxer {
   }
 
   async add(p: Packet, about: Description | null): Promise<void> {
-    if (this.#images === 0) await this.#begin(about);
+    if (this.#images === 0) await this.#begin(about, p.data);
     this.#images += 1;
     const time = this.#time(p.index);
     if (this.#cluster && (p.key || time - this.#cluster.begin >= CLUSTER_MS)) await this.#close();
@@ -159,7 +160,7 @@ export class WebmMuxer implements Muxer {
   }
 
   async finish(): Promise<Blob | null> {
-    if (this.#images === 0) await this.#begin(null);
+    if (this.#images === 0) await this.#begin(null, new Uint8Array(0));
     await this.#close();
     const cues = this.#sink.length - this.#origin;
     const point = (c: { time: number; at: number }) =>

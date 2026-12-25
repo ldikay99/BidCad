@@ -341,7 +341,8 @@ export class LiveRender {
     this.#job = null;
     this.#patch({ phase: "done" });
     const { width, height, light } = last;
-    if (light === null) return;
+    // (What the view shows is never so large that it is made in parts.)
+    if (!(light instanceof ArrayBuffer)) return;
     const room = new Darkroom(this.#options.darkroom);
     this.#light = { room, picture: room.open(width, height, light.slice(0)), width, height, light };
     if (this.#grade !== last.grade) this.#regrade(c);

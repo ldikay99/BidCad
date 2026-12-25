@@ -91,15 +91,13 @@ pub(crate) fn colors(film: &Film) -> Vec<V3> {
     film.sums.as_chunks::<SUMS>().0.iter().zip(&film.counts).map(one).collect()
 }
 
-/// The colour of what every pixel shows; `None` for the sky and for lamps.
-pub(crate) fn surfaces(film: &Film) -> Vec<Option<V3>> {
-    let one = |(g, c): (&[f32; GUIDES], &[u32; 2])| {
-        let k = 1.0 / c[1].max(1) as f32;
-        let [r, gr, b, x, y, z] = g.map(|v| v * k);
-        // (Nor of lamps.)
-        (v3(x, y, z).len2() > 0.25 && r.max(gr).max(b) < LAMP).then(|| v3(r, gr, b))
-    };
-    film.guides.as_chunks::<GUIDES>().0.iter().zip(&film.counts).map(one).collect()
+/// The colour of what a pixel shows, by its place in the film; `None` for the sky and for lamps.
+pub(crate) fn surface(film: &Film, i: usize) -> Option<V3> {
+    let (g, c) = (film.guides.as_chunks::<GUIDES>().0.get(i)?, film.counts.get(i)?);
+    let k = 1.0 / c[1].max(1) as f32;
+    let [r, gr, b, x, y, z] = g.map(|v| v * k);
+    // (Nor of lamps.)
+    (v3(x, y, z).len2() > 0.25 && r.max(gr).max(b) < LAMP).then(|| v3(r, gr, b))
 }
 
 /// Pull single pixels far brighter than everything around them down to their neighbourhood.
@@ -153,9 +151,10 @@ pub struct Noisy {
 }
 
 impl Noisy {
+    /// `rows` of the image, which the film holds.
     pub(crate) fn of(film: &Film, rows: std::ops::Range<u32>) -> Noisy {
         let width = film.width as usize;
-        let rows = rows.start as usize * width..rows.end as usize * width;
+        let rows = film.at(0, rows.start as usize)..film.at(0, rows.end as usize);
         let all = film.sums.as_chunks::<SUMS>().0.iter().zip(film.guides.as_chunks::<GUIDES>().0).zip(&film.counts);
         let one = |((s, a), c): ((&[f64; SUMS], &[f32; GUIDES]), &[u32; 2])| {
             let k = 1.0 / f64::from(c[0].max(1));
@@ -655,7 +654,7 @@ mod tests {
         let sum = |v: &mut dyn Iterator<Item = f32>| v.sum::<f32>();
         let (got, real) = (sum(&mut clean.iter().map(|c| c.lum())), sum(&mut truth.iter().copied()));
         assert!((got / real - 1.0).abs() < 0.1, "{got} of {real}");
-        assert!(surfaces(&film).iter().filter(|s| s.is_none()).count() >= 2);
+        assert!((0..film.counts.len()).filter(|&i| surface(&film, i).is_none()).count() >= 2);
         // Its surroundings stay clean.
         let off = worst(&film, &truth, |x, y| x.abs_diff(20) > 2 || y.abs_diff(14) > 2);
         assert!(off < 0.12, "{off}");

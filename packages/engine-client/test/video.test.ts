@@ -95,6 +95,28 @@ describe("mp4", () => {
     expect(image).toBe(95);
   });
 
+  it("tells decoders of the other codecs what they need", async () => {
+    const entry = async (codec: string, bytes: number[]) => {
+      const muxer = new Mp4Muxer(new MemorySink("video/mp4"), { ...track, codec });
+      await muxer.add({ data: Uint8Array.from(bytes), index: 0, key: true }, null);
+      const file = new Uint8Array(await ((await muxer.finish()) as Blob).arrayBuffer());
+      const stsd = inside(file, "moov", "trak", "mdia", "minf", "stbl", "stsd").subarray(8);
+      const [own] = boxes(stsd);
+      return { name: own?.name, file, stsd };
+    };
+    const has = (b: Uint8Array, name: string, body: number[]) =>
+      Buffer.from(b).includes(Buffer.from([0, 0, 0, body.length + 8, ...Buffer.from(name), ...body]));
+    const vp9 = await entry("vp09.00.41.08", [1, 2, 3]);
+    expect(vp9.name).toBe("vp09");
+    // Version 1; profile, level 4.1, 8 bits with colour for two by two pixels, BT.709.
+    expect(has(vp9.stsd, "vpcC", [1, 0, 0, 0, 0, 41, 0x82, 1, 1, 1, 0, 0])).toBe(true);
+    // A mark between images, then the head of the sequence: profile 0, no times, one layer, level 4.1 (9), main.
+    const head = [0x0a, 0x04, 0x00, 0x00, 0x00, 0x4a];
+    const av1 = await entry("av01.0.08M.08", [0x12, 0x00, ...head, 0x32, 0x01, 0xff]);
+    expect(av1.name).toBe("av01");
+    expect(has(av1.stsd, "av1C", [0x81, 9, 0x0c, 0, ...head])).toBe(true);
+  });
+
   it("says when images are shown in another order than they are decoded", async () => {
     const file = await film(new Mp4Muxer(new MemorySink("video/mp4"), track), 4, (i) => [0, 2, 1, 3][i] ?? i);
     const ctts = inside(file, "moov", "trak", "mdia", "minf", "stbl", "ctts");
@@ -211,8 +233,8 @@ describe("codecs", () => {
   const full = { width: 1920, height: 1080, fps: 30, quality: "good" } as const;
 
   it("asks for a level that holds the size and the speed", () => {
-    const names = (w: number, h: number, fps: number) =>
-      candidates({ width: w, height: h, fps, quality: "good" }).map((c) => c.codec);
+    const names = (w: number, h: number, fps: number, container: "mp4" | "webm" = "mp4") =>
+      candidates({ width: w, height: h, fps, quality: "good" }, container);
     expect(names(1920, 1080, 30)).toEqual([
       "avc1.640028",
       "avc1.4d0028",
@@ -220,13 +242,14 @@ describe("codecs", () => {
       "vp09.00.40.08",
       "av01.0.08M.08",
     ]);
+    expect(names(1920, 1080, 30, "webm")).toEqual(["vp09.00.40.08", "av01.0.08M.08"]);
     expect(names(1920, 1080, 60)[0]).toBe("avc1.64002a");
     expect(names(3840, 2160, 60)[0]).toBe("avc1.640034");
     expect(names(1080, 1920, 24)[0]).toBe("avc1.640028");
     expect(names(20_000, 20_000, 30)).toEqual([]);
   });
 
-  it("takes MP4 on the graphics card first, MP4 without it, and WebM where there is no H.264", async () => {
+  it("makes the kind of file that was chosen, or none", async () => {
     const asked: string[] = [];
     const browser = (yes: (c: VideoEncoderConfig) => boolean) => ({
       isConfigSupported: async (c: VideoEncoderConfig) => {
@@ -259,7 +282,20 @@ describe("codecs", () => {
       browser((c) => !c.codec.startsWith("avc1")),
       works,
     );
-    expect(free).toMatchObject({ container: "webm", config: { codec: "vp09.00.40.08" } });
+    // Without H.264 it is still an MP4.
+    expect(free).toMatchObject({ container: "mp4", config: { codec: "vp09.00.40.08" } });
+    expect(free?.config).not.toHaveProperty("avc");
+    // H.264 without the card comes before the others with it: more programs open it.
+    const mixed = await chooseEncoding(
+      full,
+      "mp4",
+      browser((c) => c.codec.startsWith("avc1") === (c.hardwareAcceleration !== "prefer-hardware")),
+      works,
+    );
+    expect(mixed).toMatchObject({ hardware: false, config: { codec: "avc1.640028" } });
+    // Only a browser that makes the other kind: it is not taken instead.
+    const other = browser((c) => c.codec.startsWith("avc1"));
+    expect(await chooseEncoding(full, "webm", other, works)).toBeNull();
     expect(
       await chooseEncoding(
         full,

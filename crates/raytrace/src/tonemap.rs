@@ -20,6 +20,15 @@ use bidcad_scene::pattern::{det, linear_to_srgb};
 
 use crate::math::V3;
 
+/// What is measured of a pixel: its light, what it is of (`None` for the sky), and how much of it looks out of
+/// a window. Where that is known for none, the bright parts are taken for it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Seen {
+    pub light: V3,
+    pub surface: Option<V3>,
+    pub outside: f32,
+}
+
 /// Brightness the measured average is brought to.
 const KEY: f32 = 0.34;
 /// How bright a white wall in the average light of a room becomes, before the curve.
@@ -52,16 +61,15 @@ pub(crate) fn automatic(light: &[V3]) -> f32 {
 
 /// Multiplier for the picture of a room, as a light meter held into the room finds it: from the
 /// light on things and not from how bright they are, so that a white room is white and a dark one
-/// dark. `outside`: how much of a pixel looks out of a window. `None` when there is little to
+/// dark. `light`: the corrected one of the pixels `seen`. `None` when there is little to
 /// measure.
-pub(crate) fn for_a_room(light: &[V3], surfaces: &[Option<V3>], outside: &[f32]) -> Option<f32> {
+pub(crate) fn for_a_room(light: &[V3], seen: &[Seen]) -> Option<f32> {
     let mut l: Vec<f32> = light
         .iter()
-        .zip(surfaces)
-        .enumerate()
-        .filter(|(i, _)| outside.get(*i).is_none_or(|o| *o < 0.5))
+        .zip(seen)
+        .filter(|(_, p)| p.outside < 0.5)
         // (Dark surfaces show reflections rather than the light on them.)
-        .filter_map(|(_, (c, s))| s.filter(|s| s.lum() > 0.08).map(|s| c.lum() / s.lum()))
+        .filter_map(|(c, p)| p.surface.filter(|s| s.lum() > 0.08).map(|s| c.lum() / s.lum()))
         .filter(|l| l.is_finite() && *l > 0.0)
         .collect();
     if l.len() * 20 < light.len() {
@@ -136,17 +144,18 @@ mod tests {
 
     #[test]
     fn a_white_room_is_white_and_a_dark_one_dark() {
+        let of = |surface, outside| Seen { surface, outside, ..Seen::default() };
         let room = |own: f32| {
             let mut light = vec![V3::splat(own * 0.3); 700];
             // A window.
             light.extend([V3::splat(6.0); 300]);
-            let outside: Vec<f32> = (0..1000).map(|i| if i < 700 { 0.0 } else { 1.0 }).collect();
-            let k = for_a_room(&light, &vec![Some(V3::splat(own)); 1000], &outside).unwrap();
+            let seen: Vec<Seen> = (0..1000).map(|i| of(Some(V3::splat(own)), if i < 700 { 0.0 } else { 1.0 })).collect();
+            let k = for_a_room(&light, &seen).unwrap();
             curve(light[0], k)[0]
         };
         assert!((195..=235).contains(&room(0.8)), "{}", room(0.8));
         assert!(room(0.2) < 135 && room(0.2) > 80, "{}", room(0.2));
-        assert!(for_a_room(&[V3::ONE; 100], &[None; 100], &[]).is_none() && for_a_room(&[], &[], &[]).is_none_or(f32::is_finite));
-        assert!(for_a_room(&[V3::splat(f32::NAN); 100], &[Some(V3::ONE); 100], &[f32::NAN; 100]).is_none());
+        assert!(for_a_room(&[V3::ONE; 100], &[of(None, 0.0); 100]).is_none() && for_a_room(&[], &[]).is_none_or(f32::is_finite));
+        assert!(for_a_room(&[V3::splat(f32::NAN); 100], &[of(Some(V3::ONE), f32::NAN); 100]).is_none());
     }
 }

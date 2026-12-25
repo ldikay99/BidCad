@@ -2,7 +2,7 @@
 
 use bidcad_doc::Grade3d;
 use bidcad_raytrace::{
-    Conductor, Developer, Error, Exposure, Options, Part, Renderer, Round, Source, Task, exterior_camera, interior_camera, scene_from_bytes,
+    Conductor, Developer, Error, Exposure, Options, Part, Renderer, Round, Source, Strips, Task, exterior_camera, interior_camera, scene_from_bytes,
 };
 
 /// Which camera to look through.
@@ -27,11 +27,13 @@ pub struct Settings {
     pub fixed_exposure: bool,
     /// The finished picture will be denoised, so that fewer samples are enough.
     pub denoise: bool,
+    /// Rows of the picture that are held at once, about; 0: all of them.
+    pub held: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { width: 0, height: 0, samples: 0, seed: 1, view: View::Active, fixed_exposure: false, denoise: true }
+        Settings { width: 0, height: 0, samples: 0, seed: 1, view: View::Active, fixed_exposure: false, denoise: true, held: 0 }
     }
 }
 
@@ -128,12 +130,15 @@ impl Tracer {
 pub struct Picture {
     conductor: Conductor,
     round: Round,
+    /// With a grade, of a picture made in parts.
+    strips: Option<Strips>,
 }
 
 impl Picture {
     pub fn open(prepared: &mut dyn Source, s: &Settings) -> Result<Picture, Error> {
-        let conductor = Conductor::new(Developer::open(prepared, s.options())?)?;
-        Ok(Picture { conductor, round: Round::default() })
+        let developer = Developer::open(prepared, s.options())?;
+        let conductor = if s.held == 0 { Conductor::new(developer)? } else { Conductor::in_parts(developer, s.held)? };
+        Ok(Picture { conductor, round: Round::default(), strips: None })
     }
 
     pub fn width(&self) -> u32 {
@@ -162,8 +167,58 @@ impl Picture {
         self.round.last
     }
 
-    /// A task of the round, to send to any worker. Those of the last round are large: take one when a
-    /// worker is free.
+    /// The tasks of the round are large, as those that remove noise are: take one when a worker is free.
+    pub fn large(&self) -> bool {
+        matches!(self.round.tasks.first(), Some(Task::Clean { .. }))
+    }
+
+    /// Rows that have begun or are done, of a picture made in parts; 0 for one in one piece.
+    pub fn begun(&self) -> u32 {
+        self.conductor.part().map_or(0, |p| p.end)
+    }
+
+    /// Rows that are done since this was asked last, 16 bytes a pixel, to be kept outside and given back when all
+    /// are ([`Picture::settle`]): each once to `survey` where that is asked for, and then to `rows` and `develop`.
+    pub fn finished(&mut self) -> Vec<u8> {
+        self.conductor.finished()
+    }
+
+    /// The last round is merged: `finished` has the last rows, and all of them can become the picture.
+    pub fn settle(&mut self) {
+        self.conductor.settle();
+    }
+
+    /// Whether `survey` has to see all rows before `develop` does.
+    pub fn surveys(&self) -> bool {
+        Strips::surveys(self.conductor.developer().grade())
+    }
+
+    pub fn survey(&mut self, first: u32, raw: &[u8]) {
+        let light = self.conductor.rows(first, raw);
+        self.strips().survey(&light);
+    }
+
+    fn strips(&mut self) -> &mut Strips {
+        let (w, h) = (self.width(), self.height());
+        self.strips.get_or_insert_with(|| Strips::new(w, h, false))
+    }
+
+    /// The light of rows, as `kept` gives that of a whole picture.
+    pub fn rows(&self, first: u32, raw: &[u8]) -> Vec<u8> {
+        self.conductor.rows(first, raw)
+    }
+
+    /// The next rows of the picture, RGBA. With a grade a few come later, and the last with the last.
+    pub fn develop(&mut self, first: u32, raw: &[u8]) -> Vec<u8> {
+        if !self.conductor.graded() {
+            return self.conductor.plain(first, raw);
+        }
+        let light = self.conductor.rows(first, raw);
+        let grade = self.conductor.developer().grade().clone();
+        self.strips().picture(&light, &grade, 0)
+    }
+
+    /// A task of the round, to send to any worker.
     pub fn task(&self, i: usize) -> Vec<u8> {
         self.round.tasks.get(i).map(|t| self.conductor.filled(t).to_bytes()).unwrap_or_default()
     }

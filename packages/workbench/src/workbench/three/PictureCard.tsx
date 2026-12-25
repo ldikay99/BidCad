@@ -17,7 +17,7 @@ import {
   UnsupportedFileType,
 } from "./fileTypes.ts";
 import { renderPrefsOf } from "./renderPrefs.ts";
-import { clockText, type RenderPicture, renderQueueOf } from "./renderQueue.ts";
+import { clockText, isLarge, type RenderPicture, renderQueueOf } from "./renderQueue.ts";
 import { PrintedSize, usePictureNames } from "./SavePictures.tsx";
 
 /** Whole seconds since `running` began. */
@@ -304,7 +304,7 @@ export function PictureCard({ picture }: { picture: RenderPicture }) {
           label={t("Rendered picture: {name}", { name: picture.label })}
           className="max-h-48 w-full object-contain"
         />
-      ) : picture.result !== null ? (
+      ) : picture.result !== null && !(picture.kept !== null && isLarge(picture.result)) ? (
         <img
           onLoad={reveal}
           src={picture.result.url}

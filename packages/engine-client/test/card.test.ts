@@ -78,7 +78,16 @@ const processor = () =>
     if (m.type === "load") w.say({ type: "loaded" });
     if (m.type === "prepare") w.say({ type: "prepared", scene: new ArrayBuffer(8) });
     if (m.type === "open") w.say({ type: "open" });
-    if (m.type === "next") w.say({ type: "round", tasks: [], light: null, progress: 1, last: true });
+    if (m.type === "next")
+      w.say({
+        type: "round",
+        tasks: [],
+        light: null,
+        progress: 1,
+        last: true,
+        cleaning: false,
+        begun: 0,
+      });
     if (m.type === "finish") w.say({ type: "finish", blob: new Blob(["cpu"]), image: null, light: null });
   }) as unknown as Worker;
 

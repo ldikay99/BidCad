@@ -2,6 +2,8 @@
 // traces it in small tasks, and one more says which and gathers them into the picture. The page and the engine
 // stay free; everything ends with the render.
 import type { ExtMethod, Scene3dParams } from "@bidcad/protocol";
+import { type Underway, underWay } from "./activity.ts";
+import type { AsideFile } from "./aside.ts";
 import type { EngineClient } from "./client.ts";
 import { EngineError } from "./errors.ts";
 import { learn, loading, newWorker, work } from "./renderSpeed.ts";
@@ -45,11 +47,15 @@ export type RenderWorkerMessage =
       progress: number;
       /** All samples are taken: what is left only removes noise. */
       last: boolean;
+      /** The tasks remove noise: from all of the picture, or from the part that is being made. */
+      cleaning: boolean;
+      /** Rows that have begun or are done, of a picture made in parts; else 0. */
+      begun: number;
     }
   | { type: "brought"; id: number; task: ArrayBuffer }
   | { type: "part"; id: number; part: ArrayBuffer }
   | { type: "preview"; samples: number; image: ImageBitmap | null }
-  | { type: "finish"; blob: Blob; image: ImageBitmap | null; light: ArrayBuffer | null }
+  | { type: "finish"; blob: Blob; image: ImageBitmap | null; light: ArrayBuffer | AsideFile | null }
   | { type: "speed"; paths: number; ms: number }
   | { type: "material"; id: number; image: ImageBitmap | null }
   | { type: "crash"; message: string };
@@ -70,6 +76,8 @@ export interface TraceOptions {
   seed: number;
   fixedExposure: boolean;
   denoise: boolean;
+  /** Rows of the picture that are held at once, about; 0: all of them. */
+  held: number;
 }
 
 export interface Render3dOptions {
@@ -100,6 +108,8 @@ export interface Render3dOptions {
   previewSize?: number;
   /** Shortest time between previews, ms (default 700). */
   previewEveryMs?: number;
+  /** Bytes of memory of this computer (default: what the browser says). A larger picture is made in parts. */
+  memory?: number;
   /** Stop the render, like `cancel()`. */
   signal?: AbortSignal;
   /** The worker module and the wasm (default: this package's). */
@@ -126,11 +136,13 @@ export interface Render3dProgress {
   fraction: number;
   /** How far preparing is, in hundredths. `total` is 0 while the engine makes the scene. */
   prepared: { done: number; total: number };
-  /** Samples every pixel has, of `samples`. */
+  /** Samples every pixel has, of `samples`: of the part that is being made, where there are parts. */
   samplesDone: number;
   samples: number;
   width: number;
   height: number;
+  /** Rows that have begun or are done, when the picture is made in parts; 0: it is made in one piece. */
+  rows: number;
   /** Workers tracing now. */
   workers: number;
   /** Time spent tracing (pauses do not count), and what is left at this pace (`null`: not known yet). */
@@ -148,7 +160,7 @@ export interface Render3dPreview {
 export interface Render3dResult {
   /** The picture as a PNG file. */
   blob: Blob;
-  /** The same to draw (`null` when the browser has no bitmaps this large). The caller closes it. */
+  /** The same to draw (`null`: made in parts, or larger than the browser's bitmaps). The caller closes it. */
   image: ImageBitmap | null;
   width: number;
   height: number;
@@ -161,8 +173,11 @@ export interface Render3dResult {
   view: readonly number[] | null;
   /** What was done with its light, as JSON (empty: nothing). */
   grade: string;
-  /** Its light, when it was asked for: eight bytes a pixel. */
-  light: ArrayBuffer | null;
+  /**
+   * Its light, when it was asked for: eight bytes a pixel. Of a picture made in parts it is on the disk, and
+   * whoever takes it (`Darkroom.open`) answers for it.
+   */
+  light: ArrayBuffer | AsideFile | null;
 }
 
 /** What `view3d.scene` is asked for a picture. */
@@ -181,7 +196,7 @@ export function sceneQuery(o: Render3dOptions): Scene3dParams {
 export type Render3dErrorCode =
   /** `cancel()`, or the signal. */
   | "cancelled"
-  /** The size or the scene needs more memory than there is. */
+  /** A side is longer than any picture may be, or the scene needs more memory than there is. */
   | "too-large"
   /** Nothing to render, or no such camera, or options that make no sense. */
   | "bad-params"
@@ -224,6 +239,8 @@ const MAX_SAMPLES = 65_536;
 const PIXEL_BYTES = 176;
 /** What a wasm module may use of its 4 GB, with room for the scene. */
 const MAX_PICTURE_BYTES = 2.6e9;
+/** Pixels of one part of a picture made in parts: more of them make it no faster. */
+const PART_PIXELS = 6e6;
 /** Memory of a worker: per byte of the scene sent, and the rest. */
 const SCENE_FACTOR = 1.6;
 const WORKER_BYTES = 24e6;
@@ -251,11 +268,24 @@ export function defaultRenderWorkers(sceneBytes = 0, cores?: number, memory = de
   return Math.max(1, Math.min(n - 2, small, fit, MAX_WORKERS));
 }
 
+/** Pixels of the largest picture that is made in one piece here. */
+export const inOnePiece = (memory = deviceMemory()): number =>
+  Math.floor(Math.min(MAX_PICTURE_BYTES, memory / 2) / PIXEL_BYTES);
+
+/**
+ * How many rows of a picture are held at once: 0 for all of them. A larger one than fits is made in parts, which
+ * takes longer and gives the same picture bit for bit.
+ */
+export function heldRows(size: { width: number; height: number }, memory = deviceMemory()): number {
+  const most = inOnePiece(memory);
+  if (size.width * size.height <= most) return 0;
+  return Math.max(1, Math.floor(Math.min(PART_PIXELS, most / 2) / size.width));
+}
+
 /** The size to render, or why not. */
 export function renderSize(
   options: Pick<Render3dOptions, "width" | "height">,
   own: { width: number; height: number },
-  memory = deviceMemory(),
 ): { width: number; height: number } {
   const shape = own.width / own.height;
   const width = Math.round(
@@ -266,15 +296,11 @@ export function renderSize(
   );
   if (!(width >= 1 && height >= 1 && Number.isFinite(width * height)))
     throw new Render3dError("bad-params", "The size must be at least 1 pixel each way.");
-  const most = Math.floor(Math.min(MAX_PICTURE_BYTES, memory / 2) / PIXEL_BYTES);
-  if (width > MAX_SIDE || height > MAX_SIDE || width * height > most) {
-    const k = Math.min(Math.sqrt(most / (width * height)), MAX_SIDE / width, MAX_SIDE / height);
-    const fits = `${Math.floor(width * k)} x ${Math.floor(height * k)}`;
+  if (width > MAX_SIDE || height > MAX_SIDE)
     throw new Render3dError(
       "too-large",
-      `${width} x ${height} pixels need more memory than there is here: up to ${fits} fits.`,
+      `A picture is at most ${MAX_SIDE} pixels wide and tall, not ${width} x ${height}.`,
     );
-  }
   return { width, height };
 }
 
@@ -324,7 +350,16 @@ class Job implements ProcessorJob {
   #camera = "";
   #view: readonly number[] | null = null;
   #grade = "";
-  #trace: TraceOptions = { width: 0, height: 0, samples: 0, seed: 1, fixedExposure: false, denoise: true };
+  #trace: TraceOptions = {
+    width: 0,
+    height: 0,
+    samples: 0,
+    seed: 1,
+    fixedExposure: false,
+    denoise: true,
+    held: 0,
+  };
+  readonly #work: Underway = underWay("picture");
   #builder: Worker | null = null;
   #tracers = new Set<Tracer>();
   #film: Worker | null = null;
@@ -345,9 +380,16 @@ class Job implements ProcessorJob {
   #light: ArrayBuffer | null = null;
   /** The finished share of the work. */
   #done = 0;
-  /** There is a sketch to show; samples every pixel has. */
+  /** There is a sketch to show; samples every pixel (of the part) has. */
   #sketched = false;
+  /** In parts: when the first got its samples. The sketch before is done sooner than its share says. */
+  #since: { at: number; done: number } | null = null;
   #samplesDone = 0;
+  /** In parts: rows begun, and the fewest samples a pixel of the parts before has. */
+  #begun = 0;
+  #fewest = Number.POSITIVE_INFINITY;
+  /** The round removes noise. */
+  #cleaning = false;
   #stopping = false;
   /** The film was asked what is next. */
   #asking = false;
@@ -378,7 +420,10 @@ class Job implements ProcessorJob {
   get progress(): Render3dProgress {
     const elapsedMs = this.#elapsed();
     const fraction = Math.min(1, this.#done);
-    const known = fraction > 0 && elapsedMs > 500 && this.#state !== "done";
+    // In parts nobody knows it before the first of them is under way.
+    const parts = this.#trace.held > 0;
+    const { at, done } = this.#since ?? { at: 0, done: parts ? 1 : 0 };
+    const known = fraction - done > (parts ? 0.01 : 0) && elapsedMs > 500 && this.#state !== "done";
     return {
       state: this.#state,
       fraction,
@@ -387,9 +432,10 @@ class Job implements ProcessorJob {
       samples: this.#trace.samples,
       width: this.#trace.width,
       height: this.#trace.height,
+      rows: this.#begun,
       workers: [...this.#tracers].filter((t) => t.task !== null).length,
       elapsedMs,
-      remainingMs: known ? (elapsedMs * (1 - fraction)) / fraction : null,
+      remainingMs: known ? ((elapsedMs - at) * (1 - fraction)) / (fraction - done) : null,
     };
   }
 
@@ -459,8 +505,10 @@ class Job implements ProcessorJob {
     const samples = Math.round(o.samples ?? file.samples);
     if (!(samples >= 1 && samples <= MAX_SAMPLES))
       throw new Render3dError("bad-params", `The samples must be from 1 to ${MAX_SAMPLES}.`);
+    const size = renderSize(o, file);
     this.#trace = {
-      ...renderSize(o, file),
+      ...size,
+      held: heldRows(size, o.memory),
       samples,
       seed: Math.max(0, Math.round(o.seed ?? 1)) % 2 ** 32,
       fixedExposure: o.fixedExposure ?? false,
@@ -588,9 +636,10 @@ class Job implements ProcessorJob {
         else if (m.type === "finish") {
           const { width, height } = this.#trace;
           const { blob, image, light } = m;
-          const samples = this.#samplesDone;
+          const samples = Math.min(this.#samplesDone, this.#fewest);
           const elapsedMs = this.#elapsed();
-          learn({ finishing: (performance.now() - this.#finishingAt) / (width * height) });
+          if (this.#trace.held === 0)
+            learn({ finishing: (performance.now() - this.#finishingAt) / (width * height) });
           const [camera, view, grade] = [this.#camera, this.#view, this.#grade];
           this.#resolve({ blob, image, width, height, samples, elapsedMs, camera, view, grade, light });
           this.#end("done");
@@ -610,7 +659,11 @@ class Job implements ProcessorJob {
         this.#passes = [];
         this.#light = null;
         this.#sketched = false;
+        this.#since = null;
         this.#samplesDone = 0;
+        this.#fewest = Number.POSITIVE_INFINITY;
+        this.#begun = 0;
+        this.#cleaning = false;
         this.#done = 0;
         for (const t of this.#tracers) t.task = null;
         this.#previewed = { samples: -1, at: 0, took: 0 };
@@ -632,8 +685,18 @@ class Job implements ProcessorJob {
   #plan(m: Extract<RenderWorkerMessage, { type: "round" }>): void {
     this.#asking = false;
     this.#done = Math.max(this.#done, m.progress);
+    this.#cleaning = m.cleaning;
+    // (Where a picture is clean already, a round brings fewer samples than were asked for.)
+    if ((m.cleaning || m.last) && !this.#stopping) this.#samplesDone = this.#trace.samples;
+    if (m.begun !== this.#begun) {
+      // The next part.
+      if (this.#begun > 0) {
+        this.#fewest = Math.min(this.#fewest, this.#stopping ? this.#samplesDone : this.#trace.samples);
+        this.#samplesDone = 0;
+      }
+      this.#begun = m.begun;
+    }
     if (m.last) {
-      if (!this.#stopping) this.#samplesDone = this.#trace.samples;
       this.#finishing();
     } else if (this.#state !== "rendering" && this.#state !== "paused") {
       this.#clock(true);
@@ -643,8 +706,11 @@ class Job implements ProcessorJob {
       this.#light = m.light;
       for (const t of this.#tracers) if (t.ready) this.#remember(t, m.light);
     }
+    if (this.#trace.held > 0 && m.tasks.some((t) => t.brings > 0))
+      this.#since ??= { at: this.#elapsed(), done: this.#done };
     this.#todo = m.tasks.map((t, index) => ({ ...t, id: ++this.#serial, index, failures: 0 })).reverse();
     this.#left = m.tasks.length;
+    this.#work.plan(m.tasks.length);
     const passes = new Map<number, number>();
     for (const { brings } of m.tasks) if (brings > 0) passes.set(brings, (passes.get(brings) ?? 0) + 1);
     this.#passes = [...passes].sort((a, b) => a[0] - b[0]).map(([end, left]) => ({ end, left }));
@@ -696,6 +762,7 @@ class Job implements ProcessorJob {
     this.#film?.postMessage(merge, [m.part]);
     this.#done += task.share;
     this.#left -= 1;
+    this.#work.step();
     const pass = this.#passes.find((p) => p.end === task.brings);
     if (pass) pass.left -= 1;
     for (let p = this.#passes[0]; p !== undefined && p.left <= 0; p = this.#passes[0]) {
@@ -720,6 +787,10 @@ class Job implements ProcessorJob {
   /** Stopped: go on when every pixel has something, with what is given out already. */
   #halt(): void {
     if (this.#asking) return;
+    if (this.#cleaning) {
+      if (this.#left === 0) this.#next();
+      return;
+    }
     if (this.#samplesDone > 0) {
       this.#left -= this.#todo.length;
       this.#todo = [];
@@ -761,9 +832,10 @@ class Job implements ProcessorJob {
     if (this.#filmBusy || side <= 0 || this.#previewListeners.size === 0) return;
     const { samples, at, took } = this.#previewed;
     const wait = Math.max(this.#options.previewEveryMs ?? 700, took * 6);
-    // A sketch first, then only when there is more to see.
+    // A sketch first, then only when there is more to see (of a picture in parts there is all the time).
     if (this.#samplesDone === 0 && !this.#sketched) return;
-    if (this.#samplesDone <= samples || performance.now() - at < wait) return;
+    const more = this.#trace.held > 0 || this.#samplesDone > samples;
+    if (!more || performance.now() - at < wait) return;
     this.#filmBusy = true;
     this.#previewed = { samples: this.#samplesDone, at: performance.now(), took };
     const message: RenderWorkerRequest = {
@@ -854,6 +926,7 @@ class Job implements ProcessorJob {
   #end(state: "done" | "failed" | "cancelled", error?: Render3dError): void {
     if (this.#over) return;
     this.#clock(false);
+    this.#work.end();
     this.#options.signal?.removeEventListener("abort", this.#abort);
     if (this.#timer !== null) clearInterval(this.#timer);
     for (const t of this.#tracers) t.worker.terminate();

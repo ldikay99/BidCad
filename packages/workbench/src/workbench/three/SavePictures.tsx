@@ -96,14 +96,13 @@ export function SavePictures() {
       const files = [];
       for (const p of all) {
         const quality = o.type === "webp" ? o.webpQuality : o.jpegQuality;
-        const type = o.type === "png16" && p.kept === null ? "png" : o.type;
         const file = await queue.file(
           p,
-          type,
-          hasQuality(type) ? quality : 100,
-          o.transparent && type !== "jpeg",
+          o.type,
+          hasQuality(o.type) ? quality : 100,
+          o.transparent && o.type !== "jpeg",
         );
-        const name = `${names.get(p.id) ?? "picture"}.${EXTENSIONS[type]}`;
+        const name = `${names.get(p.id) ?? "picture"}.${EXTENSIONS[o.type]}`;
         files.push({ name, mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
       }
       const title = activeDocument(session.store.getState())?.title ?? "";

@@ -17,8 +17,9 @@ use crate::{Result, Session};
 
 const CMD: &str = "render3d";
 /// Largest side of a picture in pixels, and most pixels in all.
-const MAX_SIDE: u64 = 8192;
-const MAX_PIXELS: u64 = 40_000_000;
+const MAX_SIDE: u64 = 16_384;
+/// (A0 at 300 dots per inch.)
+const MAX_PIXELS: u64 = 150_000_000;
 const MAX_SAMPLES: u64 = 4096;
 /// A day.
 const MAX_TIME: f64 = 86_400.0;
@@ -203,15 +204,22 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let (w0, h0, n0) = (u64::from(set.width), u64::from(set.height), u64::from(set.samples));
     let (w, h) = (count_opt(CMD, p, "width", MAX_SIDE)?, count_opt(CMD, p, "height", MAX_SIDE)?);
     // One side alone keeps the shape of the picture.
-    let keep = |v: u64, a: u64, b: u64| (v.saturating_mul(a) / b.max(1)).clamp(1, MAX_SIDE);
+    let keep = |v: u64, a: u64, b: u64| (v.saturating_mul(a) / b.max(1)).max(1);
     let (width, height) = match (w, h) {
         (Some(w), Some(h)) => (w, h),
         (Some(w), None) => (w, keep(w, h0, w0)),
         (None, Some(h)) => (keep(h, w0, h0), h),
-        (None, None) => (w0.clamp(1, MAX_SIDE), h0.clamp(1, MAX_SIDE)),
+        (None, None) => (w0.max(1), h0.max(1)),
     };
-    if width * height > MAX_PIXELS {
-        return Err(bad(CMD, format!("The picture is too large: use at most {} million pixels", MAX_PIXELS / 1_000_000)));
+    // Never another size than the one asked for.
+    if width.max(height) > MAX_SIDE || width * height > MAX_PIXELS {
+        return Err(bad(
+            CMD,
+            format!(
+                "A picture of {width} x {height} pixels is too large: at most {MAX_SIDE} on a side and {} million in all",
+                MAX_PIXELS / 1_000_000
+            ),
+        ));
     }
     let samples = count_opt(CMD, p, "samples", MAX_SAMPLES)?.unwrap_or(n0.clamp(1, MAX_SAMPLES));
     if str_param(p, "format").is_some_and(|f| !f.trim().trim_start_matches('.').eq_ignore_ascii_case("png")) {

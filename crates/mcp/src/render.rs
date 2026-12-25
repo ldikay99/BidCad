@@ -41,10 +41,10 @@ impl RenderLimits {
     /// one core for everything else.
     pub fn local() -> Self {
         RenderLimits {
-            max_side: 8192,
-            max_pixels: 40_000_000,
+            max_side: 16_384,
+            max_pixels: 150_000_000,
             max_samples: 4096,
-            max_time: Duration::from_secs(6 * 3600),
+            max_time: Duration::from_secs(48 * 3600),
             threads: cores().saturating_sub(1).max(1),
         }
     }
@@ -143,8 +143,13 @@ pub fn take_report() -> Option<RenderReport> {
 /// Refuse what costs more than the host allows.
 fn check(what: &Render3d, l: &RenderLimits) -> Result<(), String> {
     if what.width.max(what.height) > l.max_side || u64::from(what.width) * u64::from(what.height) > l.max_pixels {
+        let elsewhere = if l.max_pixels < RenderLimits::local().max_pixels {
+            " The Render palette of the 3D view and the command-line program make larger ones."
+        } else {
+            ""
+        };
         return Err(format!(
-            "A picture of {} x {} is too large here: at most {} pixels on a side and {:.1} million pixels in all.",
+            "A picture of {} x {} is too large here: at most {} pixels on a side and {:.1} million pixels in all.{elsewhere}",
             what.width,
             what.height,
             l.max_side,

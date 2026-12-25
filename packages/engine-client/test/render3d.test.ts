@@ -1,7 +1,10 @@
 // The render pool with workers that only pretend: what it does when they are slow, crash or are refused.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { workDone, workUnderWay } from "../src/activity.ts";
 import {
   defaultRenderWorkers,
+  heldRows,
+  inOnePiece,
   Render3dError,
   type Render3dOptions,
   type RenderSource,
@@ -74,6 +77,8 @@ class FakeWorker {
         light: at === 1 ? new ArrayBuffer(4) : null,
         progress: at > 1 && !m.last ? 1 : 0,
         last: at === ROUNDS.length - 1,
+        cleaning: at === ROUNDS.length - 1,
+        begun: 0,
       });
     } else if (m.type === "bring") this.say({ type: "brought", id: m.id, task: new ArrayBuffer(4) });
     else if (m.type === "task") this.say({ type: "part", id: m.id, part: new ArrayBuffer(4) });
@@ -130,6 +135,91 @@ describe("render3d", () => {
     expect(film()?.merged).toBe(TASKS);
     // Both remember the light before they trace the picture.
     for (const k of kinds.slice(2)) expect(k).toContain("remember");
+  });
+
+  it("counts finished work, which only grows, and is no longer under way after it", async () => {
+    const before = workDone();
+    const seen: number[] = [];
+    const job = start();
+    expect(workUnderWay()).toEqual([{ kind: "picture", done: 0, of: 0 }]);
+    job.onProgress(() => seen.push(workDone() - before));
+    await job.result;
+    expect(seen).toEqual([...seen].sort((a, b) => a - b));
+    expect(workDone() - before).toBe(TASKS);
+    expect(workUnderWay()).toEqual([]);
+  });
+
+  /** Two parts of a picture, each with samples and then without noise; what the one with the picture answers. */
+  const inParts = (kind: (at: number) => { cleaning: boolean; last: boolean; begun: number }) => {
+    const asked: (boolean | undefined)[] = [];
+    FakeWorker.script = (w, m) => {
+      if (m.type !== "next") return false;
+      const at = asked.length;
+      asked.push(m.last);
+      const round = kind(at);
+      const tasks = (round.cleaning ? [0, 0] : [1, 2]).map((brings) => ({
+        task: round.cleaning ? null : new ArrayBuffer(4),
+        share: 0.1,
+        brings,
+      }));
+      return w.say({ type: "round", light: null, progress: 0, tasks, ...round });
+    };
+    return asked;
+  };
+
+  it("makes a picture that does not fit in parts, one after the other", async () => {
+    const asked = inParts((at) => ({ cleaning: at % 2 === 1, last: at === 3, begun: at < 2 ? 5 : 10 }));
+    const seen: [number, number][] = [];
+    const job = start({ width: 3000, height: 10, samples: 2, memory: 2 * 176 * 15_000 });
+    job.onProgress((p) => p.rows > 0 && seen.push([p.rows, p.samplesDone]));
+    expect(await job.result).toMatchObject({ width: 3000, height: 10, samples: 2, image: null });
+    const open = film()?.seen.find((m) => m.type === "open");
+    expect(open?.type === "open" && open.options.held).toBe(2);
+    expect(asked).toEqual([false, false, false, false]);
+    expect(new Set(seen.map(([rows]) => rows))).toEqual(new Set([5, 10]));
+    expect(seen.at(-1)).toEqual([10, 2]);
+  });
+
+  it("says how long is left from the parts and not from the quick sketch before them", async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const asked = inParts((at) => ({ cleaning: at === 2, last: at === 2, begun: 10 }));
+    const left: (number | null)[] = [];
+    const script = FakeWorker.script;
+    FakeWorker.script = (w, m) => {
+      // A second for the sketch, which is a third of the work, and a minute for each task after it.
+      if (m.type === "merge") now += asked.length === 1 ? 1000 : 60_000;
+      if (m.type === "next" && asked.length > 0) left.push(job.progress.remainingMs);
+      if (m.type !== "next" || asked.length > 0) return script(w, m);
+      asked.push(m.last);
+      const tasks = [{ task: new ArrayBuffer(4), share: 0.3, brings: 0 }];
+      return w.say({
+        type: "round",
+        light: null,
+        progress: 0,
+        tasks,
+        cleaning: false,
+        last: false,
+        begun: 10,
+      });
+    };
+    const job = start({ width: 3000, height: 10, samples: 2, memory: 2 * 176 * 15_000 });
+    await job.result;
+    clock.mockRestore();
+    // Two tasks of a tenth took two minutes: the half that is left takes five.
+    expect(left).toEqual([null, 300_000]);
+  });
+
+  it("finishes the cleaning of a part when it is stopped, and then the parts that are left", async () => {
+    const asked = inParts((at) => ({ cleaning: at % 2 === 1, last: at === 3, begun: at < 2 ? 5 : 10 }));
+    const job = start({ width: 3000, height: 10, samples: 2, memory: 2 * 176 * 15_000 });
+    job.onProgress((p) => {
+      if (asked.length === 2 && p.state === "rendering") job.stop();
+    });
+    // Every pixel has at least one.
+    expect((await job.result).samples).toBeGreaterThan(0);
+    expect(asked).toHaveLength(4);
+    expect(film()?.merged).toBeGreaterThanOrEqual(2 + 2 + 1 + 2);
   });
 
   it("says how far preparing is, never backwards", async () => {
@@ -262,8 +352,23 @@ describe("limits", () => {
     expect(renderSize({}, own)).toEqual(own);
     expect(renderSize({ width: 800 }, own)).toEqual({ width: 800, height: 450 });
     expect(renderSize({ height: 1800 }, own)).toEqual({ width: 3200, height: 1800 });
-    expect(renderSize({ width: 3840, height: 2160 }, own, 8 * GB)).toEqual({ width: 3840, height: 2160 });
-    expect(() => renderSize({ width: 16000, height: 9000 }, own, 8 * GB)).toThrow(/up to \d+ x \d+ fits/);
-    expect(() => renderSize({ width: 3840, height: 2160 }, own, 1 * GB)).toThrow(Render3dError);
+    // Whatever the memory: exactly what was asked for, or a refusal, and never something smaller.
+    expect(renderSize({ width: 16_000, height: 9000 }, own)).toEqual({ width: 16_000, height: 9000 });
+    expect(() => renderSize({ width: 16_385, height: 9000 }, own)).toThrow(/at most 16384 pixels/);
+    expect(() => renderSize({ width: 16_000 }, { width: 100, height: 200 })).toThrow(Render3dError);
+  });
+
+  it("makes in parts what does not fit in the memory", () => {
+    expect(heldRows({ width: 3840, height: 2160 }, 8 * GB)).toBe(0);
+    // A3 and A1 at 300 dots per inch.
+    const parts = (width: number, height: number, memory: number) => {
+      const rows = heldRows({ width, height }, memory);
+      expect(rows * width).toBeLessThanOrEqual(inOnePiece(memory));
+      return rows;
+    };
+    expect(parts(4961, 3508, 8 * GB)).toBe(1209);
+    expect(parts(9933, 7016, 8 * GB)).toBe(604);
+    expect(parts(9933, 7016, 1 * GB)).toBe(153);
+    expect(parts(3840, 2160, 1 * GB)).toBe(397);
   });
 });

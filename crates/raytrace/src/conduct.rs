@@ -6,7 +6,16 @@
 //! light is worth remembering (see `memory`); then their light; then the samples of the picture,
 //! fewer where it is clean already; last, its noise is removed, band by band. What comes out does
 //! not depend on who did what.
+//!
+//! A picture that needs more memory than there is is made in parts ([`Conductor::in_parts`]): only some rows are
+//! held. They get all their samples and lose their noise, but for the last [`REACH`] rows, which wait for what is
+//! below them; then they are handed out ([`Conductor::finished`]) and make room for the next. Nothing is traced
+//! twice and no seam can show: no sample asks what is around it, and noise is removed with as many rows on both
+//! sides as make a difference. How bright and how white the picture is, is measured on all of it at the end
+//! ([`Conductor::settle`]); then the rows that were handed out come back once and become the picture
+//! ([`Conductor::plain`], [`Conductor::rows`]).
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use bidcad_doc::Grade3d;
@@ -14,11 +23,12 @@ use bidcad_doc::Grade3d;
 use crate::Error;
 use crate::denoise::{Noisy, REACH};
 use crate::film::{Film, Tile, TileSamples};
-use crate::finish::Light;
+use crate::finish::{Light, half};
 use crate::flat::{Reader, Writer, words};
 use crate::math::V3;
 use crate::memory::{Memory, Patch, Spot, from_numbers, patches, to_numbers};
-use crate::render::{Developer, Job, SURE_SAMPLES, TILE};
+use crate::render::{Developer, Job, Look, SURE_SAMPLES, TILE};
+use crate::tonemap::{self, Seen};
 use crate::{Image, Renderer};
 
 /// Paths of the sketch, and how many times as many a picture must have to be worth one.
@@ -33,6 +43,10 @@ const AT_ONCE: usize = 6000;
 /// Rows of the picture in one task of noise removal. More need more memory, fewer more work: every
 /// task has to look at [`REACH`] rows on both sides.
 const BAND: u32 = 64;
+/// Rows at the end of a part whose noise waits for the next one: a whole number of cells of the finish.
+const WAIT: u32 = REACH.next_multiple_of(8);
+/// Pixels of the picture so far, while it is made in parts.
+const OVERVIEW: f64 = 600_000.0;
 
 /// Work for anyone with the prepared scene.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,8 +102,22 @@ pub struct Conductor {
     /// Samples of the last round, and the share of the work that is done or was found needless.
     sampled: u32,
     done: f64,
-    /// Rows without noise so far, and their light.
-    clean: (u32, Vec<V3>),
+    /// Rows without noise so far, the first of them, and their light.
+    clean: (u32, u32, Vec<V3>),
+    parts: Option<Parts>,
+}
+
+/// What a picture made in parts has besides.
+struct Parts {
+    /// Rows that get their samples now, and how many at once.
+    now: Range<u32>,
+    rows: u32,
+    /// All of it, small, to look at.
+    overview: Film,
+    /// Rows without noise that nobody took yet, and what the picture is measured on.
+    ready: Vec<u8>,
+    seen: Vec<Seen>,
+    look: Option<Look>,
 }
 
 impl Conductor {
@@ -105,15 +133,43 @@ impl Conductor {
             light: Vec::new(),
             sampled: 0,
             done: 0.0,
-            clean: (0, Vec::new()),
+            clean: (0, 0, Vec::new()),
+            parts: None,
         })
+    }
+
+    /// Hold only about so many rows of the picture at a time, and at least a few.
+    pub fn in_parts(developer: Developer, held: u32) -> Result<Conductor, Error> {
+        let (w, h) = (developer.options().width, developer.options().height);
+        let rows = (held.saturating_sub(WAIT + REACH) / TILE).max(1) * TILE;
+        let k = (OVERVIEW / (f64::from(w) * f64::from(h))).sqrt().min(1.0);
+        let small = |n: u32| ((f64::from(n) * k).round() as u32).max(1);
+        let parts = Parts { now: 0..rows.min(h), rows, overview: Film::new(small(w), small(h))?, ready: Vec::new(), seen: Vec::new(), look: None };
+        Ok(Conductor {
+            film: Film::part(w, h, rows + WAIT + REACH)?,
+            developer,
+            stage: Stage::Start,
+            sketch: Film::default(),
+            spots: Vec::new(),
+            patches: Vec::new(),
+            light: Vec::new(),
+            sampled: 0,
+            done: 0.0,
+            clean: (0, 0, Vec::new()),
+            parts: Some(parts),
+        })
+    }
+
+    /// The rows that are held now, of all; `None` for a picture in one piece.
+    pub fn part(&self) -> Option<Range<u32>> {
+        self.parts.as_ref().map(|p| p.now.clone())
     }
 
     pub fn developer(&self) -> &Developer {
         &self.developer
     }
 
-    /// Samples every pixel has, or was found to need no more of.
+    /// Samples every pixel (of the part) has, or was found to need no more of.
     pub fn sampled(&self) -> u32 {
         self.sampled
     }
@@ -200,31 +256,130 @@ impl Conductor {
                 let round = self.samples();
                 if round.tasks.is_empty() { self.last_round() } else { Ok(round) }
             }
-            Stage::Clean => Ok(Round { last: true, ..Round::default() }),
+            Stage::Clean => {
+                let next = self.film.whole > self.clean_rows().end;
+                self.hand_out();
+                if !next {
+                    return Ok(Round { last: true, ..Round::default() });
+                }
+                self.stage = Stage::Samples;
+                self.next_round()
+            }
         }
     }
 
-    /// Finish with the samples there are, once all tasks given out are merged.
+    /// The rows whose noise can go, of those not handed out yet.
+    fn clean_rows(&self) -> Range<u32> {
+        let whole = self.film.whole;
+        let end = self.parts.as_ref().map_or(whole, |p| if p.now.end >= whole { whole } else { p.now.end.saturating_sub(WAIT) });
+        self.clean.1.min(end)..end
+    }
+
+    /// The light of rows of the film without noise: what the workers sent, or what is left to do here.
+    fn cleaned(&self, denoise: bool) -> Vec<V3> {
+        let rows = self.clean_rows();
+        let held = self.film.at(0, rows.start as usize)..self.film.at(0, rows.end as usize);
+        if !denoise {
+            return crate::denoise::colors(&self.film).get(held).unwrap_or_default().to_vec();
+        }
+        if self.clean.0 >= rows.end - rows.start && self.clean.2.len() == held.len() {
+            return self.clean.2.clone();
+        }
+        let first = rows.start.saturating_sub(REACH).max(self.film.first);
+        let end = rows.end.saturating_add(REACH).min(self.film.first + self.film.height);
+        Noisy::of(&self.film, first..end).cleaned((rows.start - first) as usize..(rows.end - first) as usize)
+    }
+
+    /// The part is done: its rows go, and the next ones come. Once for each.
+    fn hand_out(&mut self) {
+        let rows = self.clean_rows();
+        if self.parts.is_none() {
+            return;
+        }
+        if !rows.is_empty() {
+            let light = self.cleaned(self.developer.options().denoise);
+            let (raw, seen) = (self.developer.raw(&self.film, &light, rows.clone()), self.developer.seen(&self.film, &light, rows.clone()));
+            self.clean = (0, rows.end, Vec::new());
+            if let Some(p) = &mut self.parts {
+                p.ready.extend(raw);
+                p.seen.extend(seen);
+            }
+        }
+        let whole = self.film.whole;
+        if let Some(p) = self.parts.as_mut().filter(|p| p.now.end < whole) {
+            p.now = p.now.end..(p.now.end + p.rows).min(whole);
+            self.film.advance(rows.end.saturating_sub(REACH));
+            self.sampled = 0;
+        }
+    }
+
+    /// Rows that came out since this was asked last, [`crate::RAW`] bytes a pixel, from the top on: to be kept
+    /// elsewhere until the picture is complete.
+    pub fn finished(&mut self) -> Vec<u8> {
+        self.parts.as_mut().map(|p| std::mem::take(&mut p.ready)).unwrap_or_default()
+    }
+
+    /// The last round is merged: the last rows come out, and it is found how bright and how white the picture is.
+    /// Only what that needs is kept.
+    pub fn settle(&mut self) {
+        self.hand_out();
+        let (w, h) = (self.film.width, self.film.whole);
+        let Some(p) = &mut self.parts else { return };
+        let seen = std::mem::take(&mut p.seen);
+        self.film.release();
+        p.look = Some(self.developer.look(&seen, w, h).0);
+    }
+
+    /// Rows of the finished picture from what [`Conductor::finished`] gave, `first` the first of them: sRGB, four
+    /// bytes a pixel. Without any grade, see [`Conductor::graded`].
+    pub fn plain(&self, first: u32, raw: &[u8]) -> Vec<u8> {
+        self.look().map(|l| l.rows(raw, self.film.width, first, |c, k, _| tonemap::curve(c, k)).into_flattened()).unwrap_or_default()
+    }
+
+    /// Their light, eight bytes a pixel, as [`Light::bytes`] gives it: for [`crate::Strips`].
+    pub fn rows(&self, first: u32, raw: &[u8]) -> Vec<u8> {
+        let one = |c: V3, k: f32, covered: u16| {
+            let c = c * k;
+            let mut out = [0u8; 8];
+            let numbers = [half(c.x), half(c.y), half(c.z), covered];
+            out.as_chunks_mut::<2>().0.iter_mut().zip(numbers).for_each(|(o, n)| *o = n.to_le_bytes());
+            out
+        };
+        self.look().map(|l| l.rows(raw, self.film.width, first, one).into_flattened()).unwrap_or_default()
+    }
+
+    /// The picture is made with a grade.
+    pub fn graded(&self) -> bool {
+        !self.developer.is_plain()
+    }
+
+    fn look(&self) -> Option<&Look> {
+        self.parts.as_ref().and_then(|p| p.look.as_ref())
+    }
+
+    /// Finish with the samples there are, once all tasks given out are merged. Of a picture in parts that is the
+    /// part being made: the others need their samples yet.
     pub fn last_round(&mut self) -> Result<Round, Error> {
         self.stage = Stage::Clean;
-        let (w, h) = (self.film.width, self.film.height);
-        if !self.developer.options().denoise {
-            return Ok(Round { last: true, ..Round::default() });
+        let rows = self.clean_rows();
+        let last = rows.end >= self.film.whole;
+        if !self.developer.options().denoise || rows.is_empty() {
+            return if last { Ok(Round { last, ..Round::default() }) } else { self.next_round() };
         }
-        self.clean = (0, vec![V3::ZERO; w as usize * h as usize]);
+        self.clean = (0, rows.start, vec![V3::ZERO; (rows.end - rows.start) as usize * self.film.width as usize]);
         let band = |from: u32| Task::Clean {
             first: from.saturating_sub(REACH),
-            part: from..(from + BAND).min(h),
-            noisy: Noisy { width: w as usize, pixels: Vec::new() },
+            part: from..(from + BAND).min(rows.end),
+            noisy: Noisy { width: self.film.width as usize, pixels: Vec::new() },
         };
-        Ok(Round { tasks: (0..h).step_by(BAND as usize).map(band).collect(), light: None, last: true })
+        Ok(Round { tasks: rows.clone().step_by(BAND as usize).map(band).collect(), light: None, last })
     }
 
     /// A task of the round with all that a worker needs.
     pub fn filled(&self, task: &Task) -> Task {
         match task {
             Task::Clean { first, part, .. } => {
-                let end = part.end.saturating_add(REACH).min(self.film.height);
+                let end = part.end.saturating_add(REACH).min(self.film.first + self.film.height);
                 Task::Clean { first: *first, part: part.clone(), noisy: Noisy::of(&self.film, *first..end.max(*first)) }
             }
             t => t.clone(),
@@ -233,7 +388,7 @@ impl Conductor {
 
     /// The samples up to where the film first tells what is clean, then a pass at a time.
     fn samples(&mut self) -> Round {
-        let jobs = self.developer.jobs();
+        let jobs = self.developer.jobs_of(self.parts.as_ref().map_or(0..self.film.whole, |p| p.now.clone()));
         let mut tasks = Vec::new();
         let from = self.sampled;
         let passes = jobs.chunk_by(|a, b| a.samples == b.samples);
@@ -267,12 +422,15 @@ impl Conductor {
                 self.done += self.light_paths(light.len()) / self.all();
             }
             Part::Clean { first, light } => {
-                let from = first as usize * self.film.width as usize;
-                self.clean.1.get_mut(from..from.saturating_add(light.len())).ok_or(Error::Tile)?.copy_from_slice(&light);
+                let from = first.checked_sub(self.clean.1).ok_or(Error::Tile)? as usize * self.film.width as usize;
+                self.clean.2.get_mut(from..from.saturating_add(light.len())).ok_or(Error::Tile)?.copy_from_slice(&light);
                 self.clean.0 += (light.len() / self.film.width.max(1) as usize) as u32;
             }
             Part::Samples(t) => {
                 self.film.merge(&t)?;
+                if let Some(p) = &mut self.parts {
+                    p.overview.add_small(&t, self.film.width, self.film.whole);
+                }
                 self.done += t.tile.pixels() as f64 * f64::from(t.samples) / self.all();
             }
         }
@@ -282,13 +440,13 @@ impl Conductor {
     /// The picture so far: the sketch until every pixel has a sample of its own.
     pub fn image(&self, denoise: bool) -> Image {
         let (film, light) = self.colors(denoise);
-        self.developer.picture(film, light)
+        self.developer.picture(&film, light)
     }
 
     /// Its light, to be made into pictures with any grade.
     pub fn light(&self, denoise: bool) -> Light {
         let (film, light) = self.colors(denoise);
-        self.developer.kept(film, light)
+        self.developer.kept(&film, light)
     }
 
     /// See [`Developer::set_grade`].
@@ -296,14 +454,18 @@ impl Conductor {
         self.developer.set_grade(g);
     }
 
-    fn colors(&self, denoise: bool) -> (&Film, Vec<V3>) {
-        let film = if self.film.samples() == 0 && self.sketch.samples() > 0 { &self.sketch } else { &self.film };
+    fn colors(&self, denoise: bool) -> (Cow<'_, Film>, Vec<V3>) {
+        let film = match &self.parts {
+            Some(p) => Cow::Owned(p.overview.over(&self.sketch)),
+            None if self.film.samples() == 0 && self.sketch.samples() > 0 => Cow::Borrowed(&self.sketch),
+            None => Cow::Borrowed(&self.film),
+        };
         let light = if !denoise {
-            crate::denoise::colors(film)
-        } else if self.clean.0 >= film.height {
-            self.clean.1.clone()
+            crate::denoise::colors(&film)
+        } else if self.parts.is_none() && self.clean.0 >= film.height {
+            self.clean.2.clone()
         } else {
-            Noisy::of(film, 0..film.height).cleaned(0..film.height as usize)
+            Noisy::of(&film, 0..film.height).cleaned(0..film.height as usize)
         };
         (film, light)
     }

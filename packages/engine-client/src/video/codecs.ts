@@ -89,39 +89,39 @@ function level(
   return table.find(([, most, rate]) => size <= most && size * fps <= rate)?.[0] ?? null;
 }
 
-/** The codecs worth asking for, the best one first. */
-export function candidates(v: VideoShape): { container: Container; codec: string }[] {
+/** The codecs worth asking for in a file of this kind, what most programs open first. */
+export function candidates(v: VideoShape, container: Container): string[] {
   const { width, height, fps } = v;
   const pixels = width * height;
   const avc = level(AVC, Math.ceil(width / 16) * Math.ceil(height / 16), fps);
   const vp9 = level(VP9, pixels, fps);
   const av1 = level(AV1, pixels, fps);
-  const out: { container: Container; codec: string }[] = [];
+  const out: string[] = [];
   // High, main and baseline profiles.
-  if (avc)
-    for (const profile of ["6400", "4d00", "42e0"])
-      out.push({ container: "mp4", codec: `avc1.${profile}${avc}` });
-  if (vp9) out.push({ container: "webm", codec: `vp09.00.${vp9}.08` });
-  if (av1) out.push({ container: "webm", codec: `av01.0.${av1}M.08` });
+  if (avc && container === "mp4")
+    for (const profile of ["6400", "4d00", "42e0"]) out.push(`avc1.${profile}${avc}`);
+  if (vp9) out.push(`vp09.00.${vp9}.08`);
+  if (av1) out.push(`av01.0.${av1}M.08`);
   return out;
 }
 
 /**
- * How to encode a video here: the first codec of `candidates` the graphics card takes, else the first one the
- * browser takes. `only` limits it to a container. `null`: this browser cannot.
+ * How to encode a video here as a file of the kind that was chosen: H.264 if the browser has it at all (MP4), else
+ * the first other codec the graphics card takes, else the first one the browser takes. Another kind of file is
+ * never taken instead: `null` says that this browser cannot make this one.
  */
 export async function chooseEncoding(
   v: VideoShape,
-  only?: Container,
+  container: Container = "mp4",
   support: EncoderSupport | undefined = (globalThis as { VideoEncoder?: EncoderSupport }).VideoEncoder,
   works: (c: VideoEncoderConfig) => Promise<boolean> = tryEncoding,
 ): Promise<Encoding | null> {
   if (!support) return null;
-  const list = candidates(v).filter((c) => only === undefined || c.container === only);
-  const containers = [...new Set(list.map((c) => c.container))];
-  for (const container of containers) {
+  const list = candidates(v, container);
+  const known = (codec: string) => codec.startsWith("avc1");
+  for (const some of [list.filter(known), list.filter((c) => !known(c))]) {
     for (const hardware of [true, false]) {
-      for (const { codec } of list.filter((c) => c.container === container)) {
+      for (const codec of some) {
         const kind = codec.slice(0, 4) as keyof typeof SHARE;
         const config: VideoEncoderConfig = {
           codec,
@@ -132,7 +132,7 @@ export async function chooseEncoding(
           bitrateMode: "variable",
           latencyMode: "quality",
           hardwareAcceleration: hardware ? "prefer-hardware" : "no-preference",
-          ...(container === "mp4" ? { avc: { format: "avc" as const } } : {}),
+          ...(kind === "avc1" ? { avc: { format: "avc" as const } } : {}),
         };
         try {
           if ((await support.isConfigSupported(config)).supported === true && (await works(config)))

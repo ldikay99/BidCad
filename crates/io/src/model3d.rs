@@ -12,7 +12,7 @@ mod jpeg;
 mod lighten;
 pub mod obj;
 mod opens;
-mod png;
+pub(crate) mod png;
 pub(crate) mod simplify;
 pub mod stl;
 mod tours;

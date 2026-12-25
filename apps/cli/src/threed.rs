@@ -250,7 +250,7 @@ fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Fail
             "--blender" => o.blender = Some(v.clone()),
             "--blender-path" => o.blender_path = Some(v.clone()),
             "--view" => o.views.push(v.clone()),
-            "--size" => o.size = Some(size(v).ok_or_else(|| usage(format!("--size needs WIDTHxHEIGHT from 16 to 8192, not `{v}`"), help))?),
+            "--size" => o.size = Some(size(v).ok_or_else(|| usage(format!("--size needs WIDTHxHEIGHT from 16 to 16384, not `{v}`"), help))?),
             "--samples" => {
                 let n = v.parse::<u32>().ok().filter(|n| (1..=4096).contains(n));
                 o.samples = Some(n.ok_or_else(|| usage(format!("--samples needs a number from 1 to 4096, not `{v}`"), help))?);
@@ -328,7 +328,7 @@ fn parse(args: &[String], known: &[&[&str]], help: &str) -> Result<Options, Fail
 
 fn size(v: &str) -> Option<(u32, u32)> {
     let (w, h) = v.split_once(['x', 'X'])?;
-    let side = |t: &str| t.trim().parse::<u32>().ok().filter(|n| (16..=8192).contains(n));
+    let side = |t: &str| t.trim().parse::<u32>().ok().filter(|n| (16..=16_384).contains(n));
     Some((side(w)?, side(h)?))
 }
 

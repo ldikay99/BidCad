@@ -1,5 +1,6 @@
 // The page's door to the darkroom: it keeps the light of finished pictures and makes them again with another
 // grade (`render.grade`), small previews of them, and files, without tracing anything again.
+import type { AsideFile } from "../aside.ts";
 import type { DarkroomReply, DarkroomRequest, FileOptions } from "./messages.ts";
 
 export interface DarkroomOptions {
@@ -37,10 +38,16 @@ export class Darkroom {
   }
 
   /** Keep the light of a picture (`Render3dResult.light`; it is gone from the page then). */
-  open(width: number, height: number, light: ArrayBuffer): number {
+  open(width: number, height: number, light: ArrayBuffer | AsideFile): number {
     const picture = this.#next++;
-    this.#send({ type: "open", picture, width, height, light }, [light]);
+    const move = light instanceof ArrayBuffer ? [light] : [];
+    this.#send({ type: "open", picture, width, height, light }, move);
     return picture;
+  }
+
+  /** Keep it on the disk instead of in memory. Everything can still be done with it, a little slower. */
+  putAside(picture: number): void {
+    if (this.#worker !== null) this.#send({ type: "aside", picture });
   }
 
   /** Forget it. */

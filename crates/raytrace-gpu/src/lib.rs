@@ -22,6 +22,7 @@ mod windows;
 
 // The same source as on the processor, so that both agree to the last digit.
 #[cfg(test)]
+#[allow(dead_code)]
 #[path = "../../raytrace/src/balance.rs"]
 mod balance;
 #[allow(dead_code)]
