@@ -152,7 +152,11 @@ fn cubes() -> Scene {
         for side in [-1.0_f32, 1.0] {
             let start = m.positions.len() as u32;
             for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                let place = |of: [f32; 3]| [of[(3 - axis) % 3], of[(4 - axis) % 3], of[(5 - axis) % 3]];
+                let place = |[x, y, z]: [f32; 3]| match axis {
+                    0 => [x, y, z],
+                    1 => [z, x, y],
+                    _ => [y, z, x],
+                };
                 m.positions.push(place([side, a * side, b]));
                 m.normals.push(place([side, 0.0, 0.0]));
                 m.uvs.push([a, b]);
