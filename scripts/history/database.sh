@@ -7,6 +7,7 @@
 # Usage: bash scripts/history/database.sh results.ndjson [PEOPLE] [DRAWINGS each] [ROWS waiting in each]
 # The defaults are 1000 30 100: a drawing has 0 to 199 steps that are not packed yet, 100 on average.
 set -Eeuo pipefail
+export LC_ALL=C
 STEPS_FILE=${1:?results.ndjson of a session}
 PEOPLE=${2:-1000} DRAWINGS=${3:-30} ROWS=${4:-100}
 MARKS=${BIDCAD_HISTORY_MARKS:-10}
@@ -110,6 +111,10 @@ bench "list of the versions of a drawing" 1 <<<"$PICK
 select id, at_step, kind, rank, blob_id from drawing_versions where drawing_id = $D order by at_step;"
 bench "size of what an account has waiting" 1 <<<"$PICK
 select sum(octet_length(o.body)) from drawings d join drawing_ops o on o.drawing_id = d.id where d.tenant_id = md5('t' || :p)::uuid;"
+
+echo "the last one, how the database does it:"
+sql -At -c "explain (analyze, buffers, costs off) select sum(octet_length(o.body)) from drawings d join drawing_ops o on o.drawing_id = d.id
+  where d.tenant_id = md5('t7')::uuid"
 
 append() { # ROWS TABLE BODY
   cat <<SQL
