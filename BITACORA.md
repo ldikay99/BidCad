@@ -18,6 +18,16 @@
 
 ## 2026-12-25
 
+### 2026-12-25 10:54 -05 — Engine 25: values of drawings from other programs
+- **What changed:** Drawings made in other programs show what they say: table cells with numbers, dates and formats and their way back, attributes of blocks where they are aligned, viewports with a target of their own, dimensions on a wall measured in the wall, the real measurement in properties and queries (P15.14h, P15.14g). The figures of the history use the final records. The test of undo beside the plan compares as eyes see it: the first picture could be taken before the walls had the last of their texture (2 of 255).
+- **Files:** crates/{io,engine,geom,doc,render,wasm}, e2e/specs/split-view.spec.ts, crates/wasm/examples/history.rs, docs/architecture/storage-figures.md
+- **Commits:** ba3b9f5f (merges of 94329906 and fd3b20c9, da23d2cc, bca5e488)
+- **Gate:** full gate not run. Affected parts: Rust 1,555 of 1,555; clippy, format, layers, branding, generated types, TypeScript types and biome clean; 152 browser tests on Chromium green, the 6 of the strict policy with their own server. Firefox, Safari and the qa specs not run
+- **Push:** pushed to origin/main as ba3b9f5f
+- **Agents/models:** file-formats-engineer (opus), orchestrator (opus)
+- **Cleanup:** temporary specs and pictures removed
+- **Notes:** P15.5c (sealed journal) and P15.18 (licences) started; P15.2b in its last look, P15.5e in its third round
+
 ### 2026-12-25 09:29 -05 — Engine 24: handles to move, turn and size; angles say the right number
 - **What changed:** P11.53: what is selected (furniture, walls, doors, lamps, cameras and their targets, stops of a tour, the plan) is moved, turned and sized with a handle, with mouse, finger or typed numbers, magnets and a copy; what a camera sees is shown while it is moved; the card 'Preparing the 3D view' stays until the model is drawn. P11.53b: what is typed right after a pull is no longer lost. P15.14f: an angle between two lines is the one its arc is in (270 was shown for 90), on drawings of others and on those made here. P11.45b: long commands tell how far they are and stop. P15.5a: every step leaves a record that can be played again. An angle with ends far outside of any drawing no longer stops the program.
 - **Files:** crates/render-gpu/src/handle, wasm, engine, render, protocol, scene, doc, mcp; packages/workbench (canvas, three), engine-client, i18n; e2e; docs/adr 0009 and 0011
