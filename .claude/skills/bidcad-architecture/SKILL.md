@@ -6,12 +6,15 @@ description: Use at the start of any BidCad task, and whenever you must decide w
 # BidCad architecture map
 
 Authority: `plan.md` §4 (structure), §5 (architecture), §8 (agents). `REGLAS.md` overrides everything.
-Architecture decisions live in `docs/adr/`; the living description is `docs/architecture.md`. If code and
+Architecture decisions live in `docs/adr/`; the living description is
+`docs/architecture/` (start at its `README.md`; one name for each thing: `glossary.md`). If code and
 this map disagree, the code wins: fix the map (report it) rather than bending the code.
 
 The product is the Rust CAD core of the source repository (`/media/dikay/Disco F/cadcraft`, read-only,
 renamed `bidcad-*`) compiled to WebAssembly and run in a Web Worker, drawing through wgpu onto an
-`OffscreenCanvas`, with a TypeScript/React UI and an Axum backend.
+`OffscreenCanvas`, with a TypeScript/React UI. The Axum server keeps accounts and drawings and passes on the calls of
+an AI. **It does nothing in 2D or 3D and contains no engine (R-90, ADR-0009 §8.5).** On 2026-12-25 it is an empty frame with a finished
+database (`crates/server-core/migrations`, rules in its `README.md`).
 
 ## 1. Crates and layers
 
@@ -22,34 +25,41 @@ allowed only where `xtask/src/layers.rs` declares an intra-layer order.
 |---|---|---|---|
 | L0 | `bidcad-geom` | `geom` | `Vec2/Vec3`, `Mat3/Mat4`, `Bounds2`, arcs, polylines (`PolyVertex`, bulge), splines/NURBS, intersections, fillet/tangent circles, regions. Pure f64 maths, `serde` only |
 | L0 | `bidcad-dxf` | `dxf` | DXF **tag** reader/writer: ASCII + binary, `Version` R2000-R2018, code pages (`encoding_rs`), `MAX_TAGS`. Knows nothing about drawings. Standalone (no workspace deps) |
+| L0 | `bidcad-mesh` | new | triangle meshes: solids, booleans, sections |
+| L0 | `bidcad-web-protocol` | new | messages of `/ws/place` and types of the web API. Standalone: the only crate of ours the server may use |
 | L1 | `bidcad-color` | `color` | ACI palette, true colour, `display_rgb` (colour 7 inversion) |
 | L1 | `bidcad-doc` | `doc` | `Drawing`, ~30 `EntityKind`s, tables (layers, linetypes, styles, dimstyles), blocks, layouts, header vars, `foreign` (unmodelled DXF data), persistent chunked copy-on-write `EntityStore` (`Arc<Chunk>`, so `Drawing` clones are cheap undo snapshots), `MAX_BLOCK_DEPTH`, `entity_bounds` |
 | L2 | `bidcad-fonts` | `fonts` | own stroke font ("BidCad Stroke"), TrueType via `skrifa` + `harfrust` shaping, bidi, **runtime font registry** (`ttf::register(name, bytes)`) |
 | L2 | `bidcad-render` | `render` | `build(&Drawing, &Space, &Options) -> DisplayList { prims, verts, tris, texts, bounds, sheet, pens }`; CPU linetype expansion, hatch/text/dimension tessellation; `tiny-skia` raster (`raster::render`, `render_png`). `rayon` only on native |
 | L2 | `bidcad-constraints` | `constraints` | geometric/dimensional constraints, LM solver, expressions |
-| L3 | `bidcad-dwg` | `dwg` | DWG <-> DXF **byte** bridge over `acadrust` (MPL-2.0, unmodified). **Native only** (server, CLI, tests); on wasm32 it compiles to stubs |
+| L2 | `bidcad-scene` | new | the 3D scene: meshes, materials, lights, cameras |
+| L3 | `bidcad-dwg` | `dwg` | DWG <-> DXF **byte** bridge over `acadrust` (MPL-2.0, unmodified). In `main`: CLI and tests, stubs on wasm32. **On the web DWG is read and written in the browser**, in a module and a worker of its own (in progress, P15.14a); never on the server |
 | L3 | `bidcad-io` | `io` | DXF/DWG/SVG read; DXF/DWG/SVG/PNG/PDF write; plotter; `dxf_raw` preserves unmodelled data |
-| L4 | `bidcad-engine` | `engine` | `Session` (multi-document), ~400 `CommandSpec`s in ~35 modules, prompt state machines, snaps/tracking, selection, undo, LISP, sysvars, `docpath` (virtual project filesystem rules, replaces the external docpath dependency) |
+| L3 | `bidcad-pick`, `bidcad-raytrace`, `bidcad-pdf` | new | spatial index, selection, snaps · path tracer on the processor · reader of PDF plans |
+| L4 | `bidcad-engine` | `engine` | `Session` (multi-document), about 590 commands (`CommandSpec`), prompt state machines, snaps/tracking, selection, undo, LISP, sysvars, `docpath` (virtual project filesystem rules, replaces the external docpath dependency) |
 | L5 | `bidcad-protocol` | new | worker RPC envelopes, `StateDelta`, input events, DTOs; `serde` + `ts-rs` -> `packages/protocol` |
 | L5 | `bidcad-render-gpu` | `ui-egui/src/gpu.rs`, `canvas.rs`, `canvas/rebuild.rs` | `MeshData`, `build_mesh`, WGSL, wgpu pipelines, overlays, rebuild scheduler. No UI toolkit |
+| L5 | `bidcad-raytrace-gpu` | new | path tracer on the graphics card |
 | L6 | `bidcad-wasm` | new (ideas from the source repository's browser app, `apps/*-web`) | `wasm-bindgen` facade (`cdylib`) + worker entry; installs host hooks |
-| L6 | `bidcad-mcp` | `mcp` | MCP tool layer, transport-agnostic (stdio in CLI, streamable HTTP in server) |
-| L6 | `bidcad-server-core` | new | domain services: auth, projects, storage, versions, sharing, collaboration hub |
+| L6 | `bidcad-wasm-render`, `-wasm-trace`, `-wasm-pdf` | new | small modules of their own for the render workers, the card worker and the PDF worker |
+| L6 | `bidcad-mcp`, `bidcad-film` | `mcp`, new | tools for an AI over stdio, for one's own computer; `web-tools.json` is the list of what an AI may use on the web · films without a window |
+| L6 | `bidcad-server-core` | new | accounts, places, workspaces, drawings, companies, subscriptions, AI connection. No HTTP, no engine: of our crates only `web-protocol` |
 | apps | `apps/server` (`bidcad-server`), `apps/cli` (`bidcad-cli`), `xtask` | | exempt from layer rules |
-| TS | `apps/web`, `packages/{protocol,engine-client,api-client,ui-kit,i18n}`, `e2e/` | | the browser product |
+| TS | `apps/web`, `packages/{workbench,protocol,engine-client,ui-kit,i18n}`, `e2e/` | | the browser product. `packages/api-client`, the door to the server, comes with P15.2b |
 
 Note the fixed point of the design: `bidcad-engine` is a pure library. It never knows whether it runs in a
-browser worker, on the server or in the CLI. All I/O is injected through **host hooks** (section 4).
+browser worker or in the CLI. All I/O is injected through **host hooks** (section 4).
 
 ### Forbidden dependencies (the rules `cargo xtask layers` must enforce)
 
 | Rule | Detail |
 |---|---|
 | Upward / sideways | L(n) may not depend on L(n) or higher unless `INTRA_LAYER_ORDER` lists it (e.g. `fonts` before `render`; `dwg` before `io`) |
-| Standalone | `bidcad-dxf` has **no** workspace dependencies |
+| Standalone | `bidcad-dxf` and `bidcad-web-protocol` have **no** workspace dependencies |
+| No engine on the server | `server-core` and `apps/server` use no crate of ours but `web-protocol` (and `server-core`). The test `server_has_no_engine` and the rule in `layers.rs` come with P15.2b |
 | GPU | `wgpu` (and `naga`, `lyon_tessellation` if used for GPU) only in L5 and above |
-| Browser | `wasm-bindgen`, `web-sys`, `js-sys`, `wasm-bindgen-futures`, `console_error_panic_hook`, `serde-wasm-bindgen` only in `bidcad-wasm` (L6) |
-| Server | `axum`, `tokio`, `tower*`, `sqlx`, `object_store`, `argon2`, `rmcp` only in `bidcad-server-core`, `apps/server`, and `rmcp` in `bidcad-mcp` |
+| Browser | `wasm-bindgen`, `web-sys`, `js-sys`, `wasm-bindgen-futures`, `console_error_panic_hook`, `serde-wasm-bindgen` only in the `wasm*` crates (L6) and `bidcad-render-gpu` |
+| Server | `axum`, `tokio`, `tower*`, `sqlx`, `argon2`, `rmcp` only in `bidcad-server-core` and `apps/server` (`rmcp` in `bidcad-mcp` too). Files go through our own `FileStore`, not `object_store` (R-96) |
 | UI toolkits | none anywhere in Rust (egui/eframe/winit/rfd are rejected, plan §3.5) |
 | Test kit | a `testkit` crate, if one exists, is a dev-dependency only |
 | Native-only | `bidcad-dwg`, `rayon`, `std::fs`, threads: gated `cfg(not(target_arch = "wasm32"))`; wasm crates (L0-L5 + wasm) must pass `cargo check --target wasm32-unknown-unknown` |
@@ -61,15 +71,14 @@ Source: `xtask/src/layers.rs` + `cmd_layers` in `xtask/src/main.rs`.
    `Dep { name, kind: Normal|Dev|Build, workspace }`.
 2. `TABLE: &[(&str, Class)]` maps the short name (prefix `bidcad-` stripped by `short_name`) to
    `Class::Layer(n) | Standalone | Testkit | Exempt`. `INTRA_LAYER_ORDER: &[&[&str]]` lists chains inside a layer
-   (earlier may be used by later). `UI_CRATES` + `UI_MIN_LAYER` is the external-crate deny list below a layer
-   (BidCad extends it with the GPU/browser/server groups above).
+   (earlier may be used by later). `RESTRICTED` lists the external crates that only some layers or crates may use.
 3. `check()` returns sorted `Violation`s: `Unregistered`, `Upward { from, to, kind }`,
-   `StandaloneHasWorkspaceDep`, `TestkitAsNormalDep`, `UiBelowL6`(external crate in a too-low layer). **Dev and
+   `StandaloneHasWorkspaceDep`, `TestkitAsNormalDep`, `Restricted` (an external crate where it may not be). **Dev and
    build dependencies count too.** Self dev-dependencies are ignored.
 4. It prints a table (crate, layer, workspace deps) and exits non-zero on any violation. `cargo xtask layers` is
    stage 5 of the full gate; agents run it for a crate they touched via `scripts/test-scope.sh` or directly
    (it is cheap: metadata only).
-5. `cargo xtask wasm` runs `cargo check --target wasm32-unknown-unknown -p <crate>` for every crate whose
+5. `cargo xtask wasm --check` runs `cargo check --target wasm32-unknown-unknown -p <crate>` for every crate whose
    layer is <= L5 plus `bidcad-wasm` (`bidcad-dwg` is included: it compiles to stubs on wasm32 so the check proves nothing native-only leaks).
 If you need a dependency the rules forbid, the design is wrong: move the code down (shared types), inject a
 callback/hook, or add a trait in the lower layer. Changing the table needs an ADR.
@@ -82,13 +91,16 @@ Browser tab
   menus, palettes, dialogs, cmdline  --RPC-->   Session (bidcad-engine)  +  render-gpu (wgpu)
   zustand mirror of engine state    <-delta--   OffscreenCanvas (transferred once from <canvas>)
   pointer/keyboard capture, ResizeObserver      rAF loop: lisp_tick, dwell timers, redraw if dirty
-  IndexedDB journal + autosave (recovery)     Export Worker (wasm -Oz): PDF/PNG/SVG of big drawings
-        | HTTPS REST (OpenAPI) + WSS (collab)
-Server (apps/server, Axum): auth, projects, drawings, versions, shares, DWG<->DXF, plot,
-   collaboration hub (headless Session per drawing), MCP endpoint (/mcp). Postgres + object_store.
+  IndexedDB journal (recovery)                Export worker: the same module, run a second time
+        |                                     Render, card, darkroom, video and PDF workers
+        | designed: HTTPS /api/v1 + socket /ws/place (carries no drawing data)
+Server (apps/server, Axum; an empty frame today): accounts, one place at a time, records and versions as
+   bytes, companies, subscriptions; /mcp passes the calls of an AI to the open tab. PostgreSQL + FileStore.
 ```
+- **The server never opens, draws, converts, renders or exports a drawing.** No engine, no `/convert`, no `/plot`, no
+  collaboration hub: one person writes a drawing at a time (the pen, ADR-0009 §3.3). ADR-0004 is for later.
 - One engine worker per tab hosts one `Session` with many documents (file tabs).
-- Cross-origin isolation headers (COOP/COEP `require-corp`) are set by Caddy and the Vite dev server.
+- Cross-origin isolation headers (COOP/COEP `require-corp`) are set by the server program and the Vite dev server.
 - The main thread **never** runs CAD code, tessellation or snapping. React renders from the zustand mirror.
 - wasm is single-threaded: no `rayon`, no `std::thread`, no `Instant::now()`. Long work is sliced and
   cooperative; time is a parameter.
@@ -136,13 +148,15 @@ must not). Worker-initiated events: `frame` (stats), `delta` (timers, LISP), `cr
 After each committed revision the worker appends `{revision, command, params}` to the IndexedDB op log and
 writes a DXF snapshot every N ops / T seconds (SAVETIME). Recovery = last snapshot + deterministic replay.
 Therefore every state-changing path must be expressible as a recorded command (JSON form).
+This is the recovery of today. What is saved on the server is another kind of record: the **result** of a step, never a
+command (ADR-0009 §3.1; in progress, P15.5a).
 
 ## 4. Host hooks and injected I/O (installed at engine init by the host)
 
 `bidcad_engine::cmd::file::{set_io(IoHooks{read, write, plot}), set_write_as, set_entity_codec, set_deliver}`
 (first call wins: `OnceLock`). The engine itself does no file I/O. Hosts: `bidcad-wasm` (worker: bytes in/out
 through transferables, `deliver` = message to the main thread -> browser download / File System Access),
-`bidcad-cli` and the server (native `std::fs`, `bidcad-dwg`). Details and the exact code in `wasm-bridge`.
+`bidcad-cli` (native `std::fs`, `bidcad-dwg`). The server is no host: it has no engine. Details and the exact code in `wasm-bridge`.
 Fonts: the host registers font bytes with `bidcad_fonts::ttf::register`. Virtual filesystem for xrefs,
 scripts, LISP files, plot configs: `bidcad-engine::docpath` + a host-fed in-memory map.
 
@@ -159,8 +173,8 @@ scripts, LISP files, plot configs: `bidcad-engine::docpath` + a host-fed in-memo
 | a worker RPC method, `StateDelta` field, input event | `bidcad-protocol` + `bidcad-wasm` + `packages/engine-client` | `wasm-bridge` |
 | browser-only glue (web-sys, file pickers, fonts fetch) | `bidcad-wasm` or `packages/engine-client` / `apps/web` | `wasm-bridge`, `react-ui-conventions` |
 | a React component, dialog, palette, store | `packages/workbench/src/...` (embeddable UI), `packages/ui-kit`; `apps/web` is only the standalone shell | `react-ui-conventions`, `frontend-design` |
-| an HTTP endpoint, DB table, auth rule | `apps/server` routes + `crates/server-core` services, sqlx migration | `axum-backend` |
-| MCP tool | `bidcad-mcp` | `mcp-builder` |
+| an HTTP endpoint, DB table, auth rule | `apps/server` routes + `crates/server-core` services, sqlx migration; who may do it: `permissions.json`; its messages: `crates/web-protocol` | `axum-backend` |
+| MCP tool | `bidcad-mcp`, and a line in `web-tools.json` that says whether an AI may use it on the web | `mcp-builder` |
 | a CI/gate/xtask change | `xtask/`, `scripts/` (devops) | `parallel-agent-protocol` |
 | shared types between Rust and TS | Rust DTO in `bidcad-protocol` with `#[derive(TS)]`, then `cargo xtask types` | `wasm-bridge` |
 
@@ -170,7 +184,7 @@ Decision rules:
 2. **Lowest layer that can own it.** Types used by more than one crate sink to the lowest common layer.
 3. **Programmatic calls never open dialogs**; interactive prompts are Rust state machines, dialogs are React
    forms that call the JSON form.
-4. **Determinism**: engine results depend only on session state + inputs (journal replay, collaboration).
+4. **Determinism**: engine results depend only on session state + inputs (journal replay).
 5. **No branding, no vendor assets** (`cargo xtask branding`, `cargo xtask assets`).
 6. **Bounded, hostile-safe** by default (`rust-never-crash`); caps are named constants next to the reader.
 

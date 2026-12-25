@@ -44,8 +44,8 @@ belong to the standalone shell (`apps/web`), which hands the workbench `launch` 
 
 ## Host bridge
 
-`HostBridge` (exported) is everything the host provides. BidCad has no accounts: identity, tenancy, permissions and
-files come through it.
+`HostBridge` (exported) is everything the host provides. The workbench itself knows no accounts: identity, tenancy,
+permissions and files come through this bridge, from BidCad's own server later (ADR-0009) or from a program that embeds it.
 
 - `getContext()` returns `{ tenantId, projectId, userId, displayName, permissions }`.
 - `loadDrawing()` returns `{ bytes, name, format: "dxf" | "dwg" }` or `null`; `saveDrawing(drawing)` returns `{ versionId }`.

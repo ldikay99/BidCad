@@ -21,47 +21,38 @@ If a failure shows up that you cannot attribute to your own change using scoped 
 ## 2. Scoped tests: `scripts/test-scope.sh`
 
 ```
-scripts/test-scope.sh rust <crate> [filter]     # cargo nextest run -p <crate> [filter]
-scripts/test-scope.sh ts   <package> [file]     # vitest run in packages/<package> or apps/<package>
-scripts/test-scope.sh e2e  <spec>               # playwright test e2e/<spec>, Chromium only
+scripts/test-scope.sh rust <crate> [filter]   # fmt check, clippy -D warnings, nextest of one crate
+scripts/test-scope.sh wasm <crate>            # cargo check of one crate for wasm32
+scripts/test-scope.sh ts <package> [file]     # biome, typecheck, vitest of one pnpm package
+scripts/test-scope.sh e2e <spec> [--project chromium]
+scripts/test-scope.sh scripts | docs          # shellcheck of scripts/ | relative links of Markdown
 ```
-Examples:
-```
-scripts/test-scope.sh rust bidcad-geom
-scripts/test-scope.sh rust bidcad-engine cmd::trim            # name filter
-scripts/test-scope.sh rust bidcad-server-core authz
-scripts/test-scope.sh ts web src/workbench/cmdline/CommandLine.browser.test.tsx
-scripts/test-scope.sh ts engine-client
-scripts/test-scope.sh e2e draw-line.spec.ts
-```
-Behaviour you can rely on:
-- Honours `CARGO_TARGET_DIR` (set to your private `$HOME/.cache/bidcad/targets/<task-id>`), caps `CARGO_BUILD_JOBS` at 4, `--locked`, never touches other crates' tests.
-- `rust`: also runs `cargo clippy -p <crate> --all-targets --locked -- -D warnings` and `cargo fmt -p <crate> -- --check` unless `--no-lint` is given (use it only while iterating).
-- `ts`: runs Vitest for that package/file, plus `tsc --noEmit` (TypeScript 7) and `biome ci` for the package.
-- `e2e`: starts the dev/preview server itself on a free port, runs the spec, then stops the server and deletes `test-results/`/traces unless `--keep` is passed; see the `playwright-e2e` skill.
-- Exit code is the test result; the script prints the exact failing command at the end so you can repeat it.
-- Add tests first when practical; a bug fix is incomplete without a regression test that fails before the fix.
+- `ts`: browser tests need `cargo xtask wasm --dev` first. `e2e`: **without `--project` all three browsers run**, and no results are deleted (see `playwright-e2e`).
+- Defaults: own `CARGO_TARGET_DIR`, `CARGO_BUILD_JOBS` 2, 2 nextest threads, low priority. No `--locked`, no way to skip the lint.
+- Database tests: `scripts/test-db.sh run bash scripts/test-scope.sh rust bidcad-server-core`. Without a database they pass as `NOT TESTED`, as card tests pass without a card: read the output.
 
-Which scope to run: touched `crates/geom` → `rust bidcad-geom` **and** every direct dependent crate whose behaviour you changed (`rust bidcad-engine <filter>`); touched `packages/protocol` types → regenerate (`cargo xtask types`) then `ts engine-client`; touched `apps/web/src/...` → `ts web <file>`; touched UI flow → also the affected `e2e` spec.
+**Every run** has an end (`timeout 600` or less) and one that hangs is a finding. Heavy commands go through the shared slots: `scripts/heavy.sh timeout 600 bash scripts/test-scope.sh rust bidcad-engine trim`. Tests press a key once, never inside `waitFor` (a retry presses it again).
+
+Which scope to run: touched `crates/geom` → `rust bidcad-geom` **and** every direct dependent crate whose behaviour you changed (`rust bidcad-engine <filter>`); touched `packages/protocol` types → regenerate (`cargo xtask types`) then `ts engine-client`; touched `apps/web/src/...` → `ts web <file>`; touched UI flow → also its specs, one by one, naming in the report which others could be affected. The whole suite is the orchestrator's (R-44). A bug fix is incomplete without a regression test that fails before the fix.
 
 ## 3. The full gate: `scripts/gate.sh` (orchestrator only)
 
-Preconditions: clean working tree on the merge candidate, no agent writing to the main tree, no leftover processes (`scripts/cleanup.sh --check`). Runs the stages **in this order and stops at the first failure**. Stages whose project parts do not exist yet print `SKIP (not present yet)` — never a silent pass; a SKIP for something that does exist is a gate bug, fix the script.
+Preconditions: clean working tree on the merge candidate, no agent writing to the main tree, no leftover processes (`scripts/cleanup.sh --check`). Runs the stages **in this order and stops at the first failure**. Stages whose project parts do not exist yet print `SKIP (not present yet)` — never a silent pass; a SKIP for something that does exist is a gate bug, fix the script. Options: `--from`, `--only <stage>`, `--no-e2e`, `--browsers chromium|all` (default `chromium`, D-17), `--full`.
 
 | # | Stage | Command(s) |
 |---|---|---|
-| 1 | Format | `cargo fmt --all -- --check` |
-| 2 | Lint | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| 3 | Rust tests | `cargo nextest run --workspace --locked` |
-| 4 | WASM | `cargo check --target wasm32-unknown-unknown` for wasm-safe crates + `cargo xtask wasm` build |
-| 5 | Repo rules | `cargo xtask layers` · `cargo xtask assets` · `cargo xtask branding` · `cargo xtask types --check` |
-| 6 | Supply chain | `cargo deny check` · `cargo audit` · `cargo machete` |
-| 7 | TypeScript | `pnpm install --frozen-lockfile` · `pnpm biome ci` · `pnpm -r typecheck` · `pnpm -r test` (Vitest) · `pnpm audit --prod` |
-| 8 | Build + budget | `pnpm --filter web build` (bundle size budget) |
-| 9 | E2E | `pnpm e2e` (Playwright, built app, + server when Phase 7 exists) |
-| 10 | Cleanup | `scripts/cleanup.sh --gate` |
+| 1 | `fmt` | `cargo fmt --all -- --check` |
+| 2 | `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| 3 | `test` | `cargo nextest run --workspace --locked --no-fail-fast --test-threads 2` |
+| 4 | `wasm` | `cargo xtask wasm --check` |
+| 5 | `xtask` | `cargo xtask layers` · `assets` · `branding` · `deny-wasm` · `types --check` |
+| 6 | `supply` | `cargo deny check` · `cargo audit` · `cargo machete` · `pnpm audit --prod --audit-level low` |
+| 7 | `ts` | `pnpm install --frozen-lockfile` · `cargo xtask wasm --dev` · `biome ci .` · diagrams of the documents (`node scripts/check-diagrams.mjs` and its own tests) · `pnpm -r typecheck` · types of the perf suite · `pnpm -r test` |
+| 8 | `build` | workbench library · `pnpm --filter web build` · size budgets (`node perf/sizes.ts`); with `--browsers all` the release engine first |
+| 9 | `e2e` | `playwright test --workers 1`, under a 150 minute limit (`BIDCAD_E2E_TIMEOUT`) |
+| 10 | `cleanup` | `scripts/cleanup.sh --gate` |
 
-Output convention: each stage prints `== [n/10] <name>`, then `PASS`, `FAIL`, or `SKIP (reason)`, and a final summary table with durations. Logs go to `target/gate/<stage>.log` (outside git, deleted by stage 10 on success; kept on failure for the report).
+Stages 1 to 3 are skipped when no Rust input changed since the last green gate (`--full` forces them). A failure prints `✗ GATE FAILED at: <step>`; the log is `$HOME/.cache/bidcad/logs/gate-<time>.log`.
 
 ## 4. Reading failures and usual fixes, stage by stage
 
@@ -69,14 +60,14 @@ Output convention: each stage prints `== [n/10] <name>`, then `PASS`, `FAIL`, or
 
 **2 `clippy -D warnings`** — every warning is an error. Read the lint name (`clippy::unwrap_used`, `needless_borrow`, `too_many_arguments`). Fix the code; `#[allow]` only with a one-line justification comment and only for stylistic lints (never for `unwrap_used`, `expect_used`, `panic`, `indexing_slicing` in production code; use `get()`, `?`, `let … else`). Tests may use crate-level `#![allow(clippy::unwrap_used)]` in `tests/` and `#[cfg(test)]` modules. Warnings in `--all-targets` include benches/examples.
 
-**3 `cargo nextest`** — find the first `FAIL` and its captured stdout; flaky = bug (reproduce with `--retries 0 -j1`, fix the race/time dependency; never add retries). Snapshot (`insta`) failures: inspect `*.snap.new`; accept (`cargo insta accept -p <crate>`) only if the change is intended and reviewed. Proptest failures print a seed and persist a regression file under `proptest-regressions/` — commit it. Timeouts usually mean unbounded loops on hostile input: fix the algorithm.
+**3 `cargo nextest`** — find the first `FAIL` and its captured stdout; flaky = bug (reproduce with `--retries 0 -j1`, fix the race/time dependency; never add retries). Proptest failures print a seed and persist a regression file under `proptest-regressions/` — commit it. Timeouts usually mean unbounded loops on hostile input: fix the algorithm.
 
 **4 wasm** — `cargo check --target wasm32-unknown-unknown` errors mean a native-only dependency leaked into a wasm-safe crate (`std::fs`, `std::time::SystemTime::now`, `rayon`, `memmap`, `std::thread`, `wgpu` native features). Fix with `cfg(target_arch = "wasm32")` gates or by moving the code up a layer (`io` host hooks). `cargo xtask wasm` failures: wrong `wasm-bindgen` CLI version (must equal the crate version in `Cargo.lock`), missing `wasm-opt` (binaryen 133), size over budget (check `wasm_opt -Oz` flags, feature flags, `lto`, `opt-level`).
 
 **5 repo rules**
 - `layers` — "crate X (Lk) depends on Y (Lm)": violates §4.1. Move the code or extract an interface downward; never edit the layer map to make it pass.
 - `assets` — a non-code asset (icon, font, pattern, image) is missing from `docs/assets.md` or has no licence. Add it with provenance (original / OFL / CC0) or remove it.
-- `branding` — a forbidden third-party name/URL/identifier was found; the output lists `file:line`. Rename or delete it; also check test fixtures, i18n JSON and comments. Legal notices live only in `LICENSES/THIRD_PARTY_NOTICES.md`.
+- `branding` — a forbidden third-party name/URL/identifier was found; the output lists `file:line`. Rename or delete it; also check test fixtures, i18n JSON and comments. The licences of libraries are mentioned only on the small page made for it (R-74, P15.18), nowhere else.
 - `types --check` — generated TS in `packages/protocol` is stale: run `cargo xtask types`, review, commit. Never hand-edit generated files.
 
 **6 supply chain**
@@ -91,17 +82,17 @@ Output convention: each stage prints `== [n/10] <name>`, then `PASS`, `FAIL`, or
 - `vitest` — read the failing test; browser-mode failures need the Playwright Chromium installed (orchestrator's P0.1); stale mocks after a protocol change are the usual cause.
 - `pnpm audit --prod` — upgrade/override the vulnerable dependency; dev-only advisories are listed but don't fail.
 
-**8 build + budget** — `pnpm --filter web build` fails on TS/Rolldown errors or when `build-budget.json` is exceeded (initial JS gzip, per-chunk, wasm size). Find the cause with the build's chunk report: a heavy import moved into the main chunk, a duplicated dependency, a forbidden library. Fix by lazy-loading or removing; never raise a budget without orchestrator approval. Also verifies `__bidcad` is absent from the production bundle.
+**8 build + budget** — `pnpm --filter web build` fails on TS/Rolldown errors; `node perf/sizes.ts` fails when a size limit of `perf/budgets.json` is exceeded (engine sizes show `SKIP-DEV` with the dev engine). Find the cause with the build's chunk report: a heavy import moved into the main chunk, a duplicated dependency, a forbidden library. Fix by lazy-loading or removing; never raise a budget in the change that exceeds it.
 
-**9 Playwright E2E** — read the first failing test's error + trace summary (`pnpm exec playwright show-trace` only if needed, then delete traces). Typical causes: waiting by time instead of revision, selector depends on text that changed, WebKit/Firefox-specific difference (COOP/COEP headers, missing `SharedArrayBuffer`), screenshot tolerance. Re-run the single spec with `scripts/test-scope.sh e2e <spec>` on your branch. Do not retry-until-green; flaky E2E is a bug.
+**9 Playwright E2E** — read the first failing test's error + trace summary (`pnpm exec playwright show-trace` only if needed, then delete traces). Typical causes: waiting by time instead of by what the page shows, selector depends on text that changed, WebKit/Firefox-specific difference (COOP/COEP headers, missing `SharedArrayBuffer`), a picture compared before it was still. Re-run the single spec with `scripts/test-scope.sh e2e <spec> --project <browser>` on your branch. Do not retry-until-green; flaky E2E is a bug.
 
-**10 cleanup** — `scripts/cleanup.sh --gate` kills leftover processes, deletes temp/results/targets created by the gate, and `docker compose down -v` for labelled resources only. A non-zero exit means something was left behind: investigate before declaring green.
+**10 cleanup** — `scripts/cleanup.sh --gate` kills leftover processes, deletes temp/results/targets created by the gate, removes labelled Docker resources only, and prunes the pnpm store. A non-zero exit means something was left behind: investigate before declaring green.
 
 ## 5. Orchestrator procedure (merge → gate → decide)
 
 1. Verify no agent is modifying the main working tree (`git status` clean, no active worktree merging into main, `scripts/cleanup.sh --check`).
 2. Merge **one** agent branch (`agent/<task-id>`) into `main` locally (no push yet), `--no-ff`.
-3. Run `scripts/gate.sh` (set `CARGO_BUILD_JOBS=4`, nothing else running).
+3. Run `scripts/gate.sh` through `scripts/heavy.sh` (`HEAVY_FIRST=1`), nothing else running. A turn ends after `HEAVY_MOST` seconds (5400): raise it when a full gate needs more.
 4. **Gate green**: commit/finish merge with a Conventional Commit message (English, e.g. `feat(engine): add TRIM fence option`; `deps:` prefix for dependency bumps) → `git push` (when the remote exists) → append a dated entry to `BITACORA.md` (`YYYY-MM-DD HH:MM TZ` — what, who, task id, gate result) → tick the task in `TAREAS.md` only if every acceptance criterion is verifiably met → delete the agent's private target dir and worktree.
 5. **Gate red**: `git reset --hard ORIG_HEAD` / `git revert -m 1 <merge>` so `main` is back to the last green commit; send the failing stage, exact command and the relevant log excerpt back to the **same** agent via `SendMessage` with precise instructions (what to fix, which scoped test to run, not to run the gate); wait; re-merge; re-gate. Never fix the agent's failure in the main tree yourself, never skip or weaken a stage, never `--no-verify`.
 6. Ordering: merge independent branches sequentially; after each green gate, rebase the next agent's branch on the new `main` if it conflicts (the agent resolves).
@@ -139,11 +130,3 @@ Also grep your diff for: `unwrap(`, `expect(`, `panic!`, `todo!`, `unsafe`, `con
 ## 9. Done means
 - Specialist: scoped tests + self-check green, handoff report sent, resources cleaned, gate **not** run.
 - Orchestrator: full gate green on the merge candidate, commit + push done, `BITACORA.md` entry and `TAREAS.md` tick written, working tree clean, no stray processes or Docker resources, per-task target dir removed.
-
-## 10. Quick reference
-
-- Agent: `scripts/test-scope.sh rust|ts|e2e …` only. Orchestrator: `scripts/gate.sh` only when the main tree is idle.
-- Green: commit, push, `BITACORA.md` entry, `TAREAS.md` tick, remove worktree and private target dir.
-- Red: revert the merge, send stage + command + log excerpt back to the same agent, re-merge after the fix.
-- Never weaken a stage, add retries, use `--no-verify`, or treat SKIP as PASS for parts that already exist.
-- Generated outputs (`.sqlx`, OpenAPI, `packages/protocol`, snapshots) are refreshed by the owning agent, reviewed, and committed with the change.
