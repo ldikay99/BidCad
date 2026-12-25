@@ -21,7 +21,7 @@ Written by us (REGLAS R-98), from what BidCad does or is designed to do. State: 
 | `[FIELD: CONTACT MAIL]` | all | An address that a person reads; `help@…` is planned (ADR-0011 §6) |
 | `[FIELD: HOSTING COMPANY]`, `[FIELD: COUNTRY OF THE SERVER]` | privacy | Known to the owner, not written in the repository |
 | `[FIELD: PAYMENT PROVIDER]` | privacy | P15.11 |
-| `[FIELD: MAIL SERVICE]` | privacy | P15.19, ADR-0011 §6 |
+| `[FIELD: MAIL SERVICE]` | privacy | P15.3 chooses it, ADR-0011 §6 |
 | `[FIELD: PROTECTION SERVICE]` | privacy | ADR-0011 §8 |
 | `[FIELD: DATE]` | terms, privacy, customer-data, acceptable-use | The day of the opening |
 
@@ -40,7 +40,7 @@ Written by us (REGLAS R-98), from what BidCad does or is designed to do. State: 
 | Work that could not be sent stays on that computer, locked | ADR-0009 §3.5; P15.5c | Designed. A journal without the lock is built |
 | Logout after 12 hours, saved first | ADR-0009 §2.4 | Designed |
 | No limit on the number of drawings | R-84, ADR-0009 §3.6 | Designed |
-| Owner sees all, others their own; drawings stay with the company; owner without a seat looks only | R-70, R-76, R-80, ADR-0009 §4, §6; P15.10 | Designed |
+| Owner sees all, others their own; drawings stay with the company; owner without a seat looks and downloads, and changes nothing | R-70, R-76, R-80, ADR-0009 §4, §6; P15.10 | Designed |
 | A seat to a different person once in 30 days; seats bought in between cost the days that are left | ADR-0009 §6, §7 | Designed |
 | Prices; tax added and shown | R-71, ADR-0009 §7; P15.11 | Designed. Showing tax before paying: **new**, N8 |
 | Renews by itself; *Stop renewal*; proof by mail | ADR-0009 §4.4, §7 | Designed as the law wants it (N2). The mails: N3 |
@@ -53,7 +53,7 @@ Written by us (REGLAS R-98), from what BidCad does or is designed to do. State: 
 | A choice of formats while paying | R-65, ADR-0009 §4.4 | DXF, PDF, SVG and PNG are built; DWG on the web and more in P15.14 |
 | Drawing goes on without network for up to 12 hours | ADR-0009 §3.4 | Designed |
 | 90 days' notice if BidCad ends; 14 days to put a breach right; 30 days to download after it | – | Conduct. The last one: the state `blocked`, ADR-0009 §4.4, N10 |
-| 30 days' notice of new terms; old versions stay; version accepted is kept | P15.20b | **New**, N1 |
+| 30 days' notice of new terms; old versions stay; version accepted is kept | ADR-0009 §7; P15.11, P15.20b | Designed since 2026-12-25 |
 | **Privacy and customer data** | | |
 | No selling, no advertising, no following, no AI of ours | R-61, ADR-0009 §9.2 (no scripts of others) | True as designed |
 | Two cookies | ADR-0009 §1, §2.1 | Designed |
@@ -61,15 +61,15 @@ Written by us (REGLAS R-98), from what BidCad does or is designed to do. State: 
 | No card numbers with us | ADR-0009 §7 | Designed |
 | History: last 1,000 steps, every 200th before; bin 30 days, then 30 more | ADR-0009 §3.6 and S1; P15.5b | Designed |
 | All other times in the table of privacy, section 2 | – | **New**, N9 |
-| *My data*, *Delete my account*, *Delete the company*, gone within 60 days | Named in ADR-0009 §9.4 and P15.20b, not designed | **New**, N7 |
+| *My data*, *Delete my account*, *Delete the company*, gone within 60 days | ADR-0009 §6.1; P15.20b, the company P15.10 | Designed since 2026-12-25 |
 | Name of an AI and what it worked on in the log; the owner sees it | ADR-0009 §5, §6 | Designed |
 | Who of us may open a drawing, and that it is in the customer's log | Asked for by ADR-0009 §9.4 point 4. **The rule is privacy.md, section 4** | The rule is written; the tool is **new**, N11 |
 | Notice in BidCad when the protection service reads along | ADR-0009 §8.4, ADR-0011 §8 | The switch is designed; the line on the screen is **new**, N12 |
 | Two walls, encryption on the way, alarms, plan for a leak, one command to end all sessions, own security tests | ADR-0009 §4, §9.4; ADR-0011 §2 to §9; P15.12, P15.16, P15.19 | Designed. The plan is leak.md |
-| Mail address changed by hand after a week | ADR-0009 §11 | Designed as handwork |
+| Mail address changed by hand after a week | Not any more: ADR-0009 §1 lets the person change it alone, and the old address has 7 days to bring it back | **The text has to follow,** part 8 |
 | Leak: companies in 3 days, people in 30 | leak.md, ADR-0011 §9 | The plan is written; the lists are **new**, N13 |
 
-**Taken out because nothing covers it:** a figure for availability, encryption of the files on the server, a second code at login, a way to switch the AI off, a promise of room per person, a copy of any kind.
+**Taken out because nothing covers it:** a figure for availability, encryption of the files on the server, a second code at login, a way to switch the AI off, a promise of room per person, a copy outside the server.
 
 ## 3. What the program must do because of the law
 
@@ -77,13 +77,13 @@ In the order of how much depends on it. "Everybody" is the simple way: laws diff
 
 | | What must be built | Why | Where |
 |---|---|---|---|
-| **N1** | **Consent that can be proven.** The text of part 1 above the button, two boxes not ticked beforehand, the one about renewal on its own. Stored: text, version, time, account, order. Kept **3 years, or 1 year after the end if that is longer**. ADR-0009 §7 points to these texts since 2026-12-25; its earlier sentence named neither the renewal, nor its price, nor how to stop it | Federal law; California, New York, Virginia, Colorado, Massachusetts, Minnesota | P15.11, P15.20b |
+| **N1** | **Consent that can be proven.** The text of part 1 above the button, two boxes not ticked beforehand, the one about renewal on its own. Stored: text, version, time, account, order. Kept **3 years, or 1 year after the end of the subscription if that is longer**; every other document says the same, only privacy section 2 does not yet (part 8). ADR-0009 §7 points to these texts since 2026-12-25; its earlier sentence named neither the renewal, nor its price, nor how to stop it | Federal law; California, New York, Virginia, Colorado, Massachusetts, Minnesota | P15.11, P15.20b |
 | **N2** | **Stopping must be as easy as buying.** Decided so in ADR-0009 §4.4 on 2026-12-25: being logged in is enough, no password and no "usual browser". Before that it was harder than buying, and somebody at a new computer could not have stopped at all. One click, in every state of the subscription, for whoever pays, and it counts from our own note at once (ADR-0009 §7). Buying more, roles and passing on keep their protection | Colorado asks for one step after a check that only confirms who it is, **and there it also counts for companies**; Virginia counts small businesses; California, New York, Florida, Massachusetts | `permissions.json`, P15.11, P15.7 |
 | **N3** | **A mail at once after paying** with terms, price, next date and how to stop; one after stopping; and after every renewal the amount and how to stop (check whether the provider's bill can say it) | The same laws; Massachusetts for monthly plans | P15.11 |
-| **N4** | **Reminders before a renewal:** year: 35 and 10 days; quarter: 10 days; month and quarter: once in 12 months, 35 days before. Each with date, amount and link. That each went out is stored for 3 years. **If the first reminder of a year is not out by day 31, we get an alarm, because in Florida the renewal is then void for a consumer.** They go before other notices when the free mails of the day run short (100 a day, ADR-0011 §6) | Windows: Florida 30 to 60, Colorado 25 to 40, California and New York 15 to 45, Massachusetts 5 to 30 days. 35 and 10 fit all | P15.11, P15.3 |
+| **N4** | **Reminders before a renewal:** year: 35 and 10 days; quarter: 10 days; month and quarter: once in 12 months, 35 days before. Each with date, amount and link. That each went out is stored for 3 years. **If the first reminder of a year is not out by day 31, we get an alarm, because in Florida the renewal is then void for a consumer.** When the free mails of the day run short they go before other notices that can wait; only confirming, recovery, security and the mails of N3 have a part of their own that nobody else may use (ADR-0011 §6) | Windows: Florida 30 to 60, Colorado 25 to 40, California and New York 15 to 45, Massachusetts 5 to 30 days. 35 and 10 fit all | P15.11, P15.3 |
 | **N5** | **A new price:** mail 25 days before the first charge at that price, and the reminder of 35 days names it too. If it is ever sold to consumers in New York: ask for a yes first, or give 14 days to stop with the rest paid back | California 7 to 30 days; New York at least 5 working days, at most 30 | P15.11 |
 | **N6** | **Charge after the last day only.** The renewal is charged after `{last_day}` has ended, Eastern Time; stopped in time but charged all the same is given back in full (ADR-0009 §7). `give_back` there takes an **amount**, for the exceptions of terms section 7. **Still to be built in:** the hour of the charge | Follows from what we promise about stopping, and from the law on void renewals | P15.11 |
-| **N7** | **My data, Delete my account, Delete the company,** as in privacy sections 6 and 7 | No privacy law of a state forces it at our size (part 4), but California wants the way described if there is one, and Florida and New York want data destroyed that is no longer needed | P15.20b |
+| **N7** | **My data, Delete my account, Delete the company,** as in privacy sections 6 and 7. How: ADR-0009 §6.1 | No privacy law of a state forces it at our size (part 4), but California wants the way described if there is one, and Florida and New York want data destroyed that is no longer needed | P15.20b, P15.10 |
 | **N8** | **State and postal address before paying; tax and total before the button; for each state the sum of sales of the calendar year and of the last 12 months, with an alarm at 80 % of the state's limit** | Sales tax, part 5. If the provider sells in our place, it does this | P15.11 |
 | **N9** | **A job that deletes after the times of privacy section 2:** logins, logs of server and proxy (30 days, no longer), mails, invitations, ended AI connections, proofs, payments | We may not keep what we say we delete; Florida and New York ask for safe disposal | P15.20b, P15.19 |
 | **N10** | **Only the United States:** country and state asked when signing up and paying, others refused with a plain sentence; the seller's list checked again when it changes. And a state "blocked: download only" for an account we end: decided and in the database (`blocked`, ADR-0009 §4.4, §7), no payment lifts it | Sanctions; Europe (part 4); taxes of other countries | P15.3, P15.11 |
@@ -187,5 +187,20 @@ The texts already contain the first answer of each. Changing it is a few sentenc
 
 - Laws on renewal, leaks and tax change every few months. This is the state of 2026-12-25; look again right before the opening and then twice a year.
 - Where the table says "reported", we did not read the law itself.
-- How far a court lets us limit what we answer for when drawings are lost is not known beforehand. The surest protection is what the terms say loudly: there is no copy, download what matters. A copy outside (P15.19b) would take most of this risk away.
+- How far a court lets us limit what we answer for when drawings are lost is not known beforehand. The surest protection is what the terms say loudly: there is no copy outside the server, download what matters. A copy outside (P15.19b) would take most of this risk away.
 - New York City has a rule of its own on stopping subscriptions since October 2026 (reported, for consumers). What part 3 asks for should satisfy it; its text was not read.
+
+## 8. Texts for customers that have to follow
+
+Found on 2026-12-25 while the screens and the operation were decided. **The texts above count until they are changed;** they change together with the screens (P15.11), all of them before the opening. None of them was changed here.
+
+| Text | It says | It has to say |
+|---|---|---|
+| All of them; the menu entry | "membership", *Account → Membership* | "subscription", *Account → Subscription*. "Membership" is that a person belongs to a company |
+| [privacy](privacy.md), section 6 | The mail address is corrected by writing to us, and we wait a week | The person changes it alone; the old address gets a link that brings it back for 7 days (ADR-0009 §1) |
+| [privacy](privacy.md), section 2, "What you agreed to" | As long as the membership runs, and 3 years after | 3 years, or 1 year after the end of the subscription if that is longer (N1). No reason for the longer time was found |
+| [privacy](privacy.md), section 7 | The account is gone within 60 days | The same, and: what must stay keeps a number without a name; the owner of a company closes it or has it passed on first (ADR-0009 §6.1) |
+| [terms](terms.md), section 4 | An owner without a seat can look but not change | And download (ADR-0009 §4.4). [customer-data](customer-data.md), section 8, promises it already |
+| [terms](terms.md), section 16 | Who does not agree to new terms stops the renewal | What a person in a seat of a company does, who has nothing to stop (ADR-0009 §7) |
+| [terms](terms.md), section 3; [privacy](privacy.md), section 2 | Work that could not be sent comes back when the person logs in there again | For how long. Without a time a secret of ours that got out can never be withdrawn completely (ADR-0011 §7) |
+| [before-paying](before-paying.md), part 1 | "There is no second copy" | "No second copy outside it", as in terms section 10: a copy of the database is made each day on the same server (ADR-0011 §4.6). It does not bring drawings back when that server is lost |

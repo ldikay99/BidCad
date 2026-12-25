@@ -2,7 +2,7 @@
 
 State of this document: 2026-12-25. Words as in the [glossary](glossary.md). How one gets from one state to the next is told step by step in [processes.md](processes.md).
 
-**None of this can be used yet.** The database is written and keeps the states of session, membership, seat, invitation, subscription, order, pen, upload and drawing (P15.2a). The server program that moves things from one to the next is designed. Where the name in the database helps, it stands in `this type`.
+**None of this can be used yet.** The database is written and keeps the states of session, membership, seat, invitation, subscription, order, pen, upload and drawing (P15.2a); those of closing and deleting come with P15.20b. The server program that moves things from one to the next is designed. Where the name in the database helps, it stands in `this type`.
 
 | Thing | What it answers |
 |---|---|
@@ -15,6 +15,7 @@ State of this document: 2026-12-25. Words as in the [glossary](glossary.md). How
 | [Upload](#7-upload) | Does this file count? |
 | [Drawing](#8-drawing) | Is it there, whose is it, is it saved? |
 | [AI connection](#9-ai-connection) | May this AI work now? |
+| [Account](#10-account) | Can this person log in, and what is left when they go? |
 
 ## 1. Session
 
@@ -99,7 +100,7 @@ stateDiagram-v2
 | Logging in | Right password | Right password | Right password |
 | Wrong tries are counted | For all unknown ones together | For this one alone | For this one alone |
 | Opening drawings | – | 30 in 24 hours at full speed, then one a minute | At full speed |
-| Changing the password, buying more, inviting, giving a role, letting somebody go, passing on | – | No | Yes |
+| Changing the password or the mail address, buying more, inviting, giving a role, letting somebody go, leaving, passing on, closing the company, deleting the account | – | No | Yes |
 
 A new password, changed or recovered, makes every other browser unknown again. The browser in which it was done is a usual one afterwards.
 
@@ -123,24 +124,26 @@ stateDiagram-v2
   Invited --> [*]: 7 days over, or withdrawn
   Without --> With: gets a seat
   With --> Without: seat taken back
-  Without --> Left: leaves
-  With --> Left: leaves
+  Without --> Left: leaves, or is sent away
+  With --> Left: leaves, or is sent away
   Left --> [*]
 ```
 
 | State | What they see | What they can do |
 |---|---|---|
 | Invited | The mail | Accept |
-| No seat, member or administrator | The frame of the page: name of the company, own account | Ask the owner. An administrator also looks after people and seats |
-| No seat, owner | All drawings of the company | Look, and decide about people and seats |
+| No seat, member or administrator | The frame of the page: name of the company, name of the owner, own account | Ask the owner. An administrator also looks after people and seats, and sees no drawing |
+| No seat, owner | All drawings of the company | Look, download, and decide about people and seats |
 | With a seat | Own drawings; the owner all | Everything with them |
 | Left | Only the personal workspace | – |
 
 - An invitation also dies when the one who wrote it leaves or loses that role.
+- **Everybody but the owner can leave by themselves.** Their drawings stay with the company and wait for the owner. The owner closes the company instead, or we pass it on to another owner.
+- After paying stopped nobody is invited, no seat moves and no role changes. Memberships can still end.
 - Another **role** (member, administrator) can be given by the owner at any time. It ends the live session of that person, so that no old right goes on.
 - Whoever comes back is invited anew and finds no old drawings.
 
-Decided in [ADR-0009 §6](../adr/0009-web-accounts-sessions-and-ai.md#6-companies).
+Decided in [ADR-0009 §6](../adr/0009-web-accounts-sessions-and-ai.md#6-companies), [§6.1](../adr/0009-web-accounts-sessions-and-ai.md#61-leaving-by-oneself-closing-a-company-deleting-an-account).
 
 ## 4. Subscription
 
@@ -181,7 +184,8 @@ stateDiagram-v2
 | Disputed | `disputed` | Yes, what is theirs | No |
 | Blocked | `blocked` | Yes, what is theirs | No |
 
-- "Yes" always needs a seat. The one exception is the owner of a company: without a seat they look while it is paid, and look and download when it is not.
+- "Yes" always needs a seat. The one exception is the owner of a company: without a seat they look and download, in every state but *never paid*.
+- **Seats stay with their people** when paying stopped. If a new purchase has fewer, the owner chooses on the page to pay who keeps one.
 - **Drawings are deleted in none of these states.** There is no date for it.
 - **Blocked** is an account or company that we had to end ([N10](../legal/README.md#3-what-the-program-must-do-because-of-the-law)). It can follow on every state, not only on *paid*. No payment and no program lifts it, only we by hand.
 
@@ -201,13 +205,16 @@ stateDiagram-v2
   [*] --> Open: we write it
   Open --> Paid: the provider says so
   Open --> Failed: the charge did not work
-  Failed --> Open: tried again
+  Failed --> Paid: Pay now, or a new try of the provider
+  Failed --> Cancelled: replaced, or not wanted
   Open --> Cancelled: replaced, or not wanted
   Open --> Expired: the hour is over
   Expired --> Paid: paid late, nothing took its place
 ```
 
-As long as nobody has paid, an order can fail, be cancelled or expire. **Once it is paid it never goes back to open,** and what it says is not rewritten:
+As long as nobody has paid, an order can fail, be cancelled or expire. **An order never goes back to open.** One that failed can still be paid as it is. If money arrives for one that failed, expired or was cancelled and cannot count any more, all of it goes back, and the order says *given back*.
+
+Once an order is paid, what it says is not rewritten:
 
 ```mermaid
 stateDiagram-v2
@@ -218,19 +225,23 @@ stateDiagram-v2
   [*] --> Paid
   Paid --> Applied: seats and period are given
   Paid --> Back: the money goes back
+  Paid --> Disputed: the bank takes it back
   Applied --> Disputed: the bank takes it back
   Disputed --> Applied: settled for us
   Disputed --> Back: the money stays away
   Applied --> Back: the money goes back
 ```
 
+One arrow is left out: the bank can also open a dispute about money that went back already. The table that the database keeps is in [the notes of the migrations](../../crates/server-core/migrations/README.md#guards).
+
 - Seats and period come **only** with *applied*, in one step, once.
 - *Given back* means all of the money. If only a part went back, the order stays *applied*, with that amount in it.
 - For each workspace at most one purchase is open at a time. A second page shows the same one.
 - An order is cancelled, or expires, only after the provider has closed its page to pay. If it was paid already, it is applied and not cancelled.
 - A payment for an **expired** order is checked with the provider. If nothing has taken its place, it is applied; otherwise all of it goes back.
-- Any other payment that finds its order not open, or its period paid, **changes nothing and goes back**, once. The same payment reported twice is no such case; nothing happens then.
-- A purchase can be paid for one hour. A renewal has no page and no hour: it is charged, or it fails.
+- One that **failed** is treated in the same way.
+- A payment for an order that is cancelled or finished, or for a period that is paid already, **changes nothing and goes back**, once. The same payment reported twice is no such case; nothing happens then.
+- A purchase can be paid for one hour. A renewal is charged by itself, without a page. If that fails, *Pay now* opens a page for it.
 
 Decided in [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions), [§8.2](../adr/0009-web-accounts-sessions-and-ai.md#82-nothing-happens-twice-r-88).
 
@@ -389,3 +400,32 @@ stateDiagram-v2
 A call in *May have run* is never sent again by us. The AI is told to look at the drawing first.
 
 Decided in [ADR-0009 §5.3](../adr/0009-web-accounts-sessions-and-ai.md#53-two-locks), [§5.5](../adr/0009-web-accounts-sessions-and-ai.md#55-one-call-and-no-rate-limit).
+
+## 10. Account
+
+```mermaid
+stateDiagram-v2
+  state "Not confirmed" as Unconfirmed
+  state "Confirmed" as Confirmed
+  state "Closed" as Closed
+  state "Former person" as Former
+  [*] --> Unconfirmed: signed up
+  Unconfirmed --> Confirmed: the button behind the link
+  Unconfirmed --> [*]: 30 days over, all of it goes
+  Confirmed --> Closed: Delete my account
+  Closed --> Former: emptied within the hour
+  Former --> [*]: nothing names it any more
+```
+
+| State | Logging in | What is there |
+|---|---|---|
+| Not confirmed | Only to ask for a new link | Account and an empty workspace |
+| Confirmed | Yes | Everything |
+| Closed | No. It answers like an unknown address | Everything, seen by nobody |
+| Former person | No. The address can sign up anew, and finds nothing | A number. Drawings of the own workspace for 30 more days, unseen, against a mistake of ours; orders and agreed texts for the times of the law; in a company the name at the steps |
+
+- *Closed* cannot be taken back. That is why the page asks twice and offers the download first.
+- The owner of a company has to close it first, or have it passed on by us.
+- A **company** goes the same way: closed by its owner, unseen from that moment, deleted after 30 days, gone within 60.
+
+Decided in [ADR-0009 §1](../adr/0009-web-accounts-sessions-and-ai.md#1-accounts), [§6.1](../adr/0009-web-accounts-sessions-and-ai.md#61-leaving-by-oneself-closing-a-company-deleting-an-account). Step by step: [process 20](processes.md#20-an-account-is-deleted).

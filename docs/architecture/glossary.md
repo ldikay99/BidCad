@@ -30,6 +30,7 @@ The last column is the name in the code or in the database. **What stands under 
 |---|---|---|
 | **Person** | A human being. BidCad stores their account, nothing else | – |
 | **Account** | One person, one mail address, one password | `accounts` |
+| **Former person** | An account that was deleted and emptied. Only a number is left, as long as an order, a log or a drawing of a company names it | `accounts`, `emptied_at` |
 | **Workspace** | What owns drawings: one person alone, or a company. There is no drawing without one | `tenants`; `/w/{workspace}` in addresses |
 | **Personal workspace** | The workspace everybody gets when signing up. They are its owner and hold all its drawings | `tenants`, kind `person` |
 | **Company** | A workspace of several people | `tenants`, kind `company` |
@@ -38,11 +39,12 @@ The last column is the name in the code or in the database. **What stands under 
 | **Owner** | Who pays and decides. Each workspace has exactly one. In a company they see the drawings of all their people | role `owner` |
 | **Administrator** | Looks after people and seats for the owner. Sees no drawing of others | role `administrator` |
 | **Member** | Works on their own drawings | role `member` |
-| **Seat** | What is bought for one person. Without a seat nobody works; only the owner of a company may then still look | `seats` |
+| **Seat** | What is bought for one person. Without a seat nobody works; only the owner of a company may then still look and download | `seats` |
 | **Invitation** | A link to join a company, for one mail address, for 7 days | `invites` |
 | **Holder** | The person a drawing is with now. One, or nobody while it waits with the owner | "holder" of a `drawings` row |
 | **Passing on** | The owner gives a drawing to another holder. That person sees it from then on, not its past | `hand_over` |
-| **Leaving** | A person goes from a company: membership, seat and session end, and the drawings stay | `leave` |
+| **Leaving** | A person goes from a company, sent away or by themselves: membership, seat and session end, and the drawings stay | `leave`, `company.leave` |
+| **Closing a company** | The owner ends it. Nobody sees it any more, and after 30 days it is deleted | `company.close` |
 | **Log** | Who did what to people, drawings and the account. Never the content | `audit_log` |
 
 ## Logging in
@@ -60,7 +62,7 @@ The last column is the name in the code or in the database. **What stands under 
 | **Chain** | The value of the server that goes into the next proof. Used once | – |
 | **Place pass** | A short permission, 5 minutes, that a proof brings. Every request needs it | `X-Place-Pass` |
 | **Known browser** | A browser in which this account was logged in before | `known_browsers` |
-| **New browser** | A known one in which the account has been used for less than 24 hours. It is slow with many drawings and cannot change the account | – |
+| **New browser** | A known one in which the account has been used for less than 24 hours. It is slow with many drawings and cannot change password or mail address | – |
 | **Usual browser** | A known one that is not new | – |
 | **Epoch** | A number of the account. When it goes up, every older link, ticket and known browser is dead | – |
 
@@ -80,7 +82,7 @@ This is built, except where it says so.
 | **Journal** | What the browser has written down and not yet sent. Today: one for each tab, not locked, for recovery. *Designed*: one for each account and drawing, **sealed** | `packages/engine-client/src/journal.ts` |
 | **Sealed** | Locked with a key of the account, so that the next person at this browser reads nothing. *Designed* | – |
 | **Finished file** | A render, video or export that is ready and waits to be saved on the computer | – |
-| **Download** | Getting a drawing as a DXF file. Also for whoever stopped paying | right `download` |
+| **Download** | Getting a drawing as a DXF file. Everybody who may open it may do that, also after paying stopped | right `look` |
 | **Export** | Any other format, printing included | right `use` |
 
 ## Drawings on the server
@@ -96,6 +98,7 @@ This is built, except where it says so.
 | **Mark** | The version after every 200th step. It stays as long as the drawing | kind `mark` |
 | **Version in between** | Made when a drawing is closed or many records have come together. Goes when it is no longer needed | kind `between` |
 | **Separate version** | Work that came too late to go on top. Nobody opens it by accident, and nothing is lost | kind `separate` |
+| **Version with a name** | *Save* with a name keeps the state of now under it. Stays as long as the drawing | name of a version |
 | **Version before the AI** | The state before the first change by an AI, in each drawing and each time it is let in | kind `before_ai` |
 | **Whole version, support, difference** | How a version is stored: complete, or as what is different from an older one. The browser needs at most three files for any state | rank of a version |
 | **History** | All of it together: the last 1,000 steps one by one, before them the marks | – |
@@ -116,7 +119,7 @@ This is built, except where it says so.
 | **Tool** | What an AI can ask for, such as "read objects" or "render" | `crates/mcp` |
 | **Call** | One use of a tool. It is one step and is undone as a whole | `ai.call` on the socket |
 | **List of the allowed** | The one file that says which tools and commands an AI may use on the web. *Built*, not used yet | `crates/mcp/web-tools.json` |
-| **MCP** | The language in which AI programs ask for tools. The word is on no screen | `/mcp` |
+| **MCP** | The language in which AI programs ask for tools. On the screens it stands only in the address to copy and under *Show me how* | `/mcp` |
 
 ## Paying
 
@@ -126,6 +129,7 @@ This is built, except where it says so.
 | **Period** | The month, quarter or year that is paid | – |
 | **Order** | One purchase of ours: what, how many, how much, for which period. It exists before anybody pays, and once paid it is never open again | `payment_orders` |
 | **Renewal** | The order for the next period. We make it, one for each period | purpose `renewal` |
+| **Pay now** | Opens the page of the provider for an order that failed | `orders.pay` |
 | **Stop the renewal** | Nothing is charged again; everything works until the period ends | `cancel` |
 | **Read only** | The state after paying stopped: open and download, nothing else | `read_only` |
 | **Payment provider** | The company that takes the money. It is not chosen yet | `PaymentProvider` |
@@ -161,17 +165,17 @@ This is built, except the three folders.
 | **Outbox** | Mails that are written down and still to be sent | `mail_outbox` | Designed |
 | **Background job** | Work of the server that nobody waits for | – | Designed |
 | **Delivery** | Bringing a new build to the machine | – | Designed |
+| **Daily copy** | A copy of the database on the same machine, against mistakes of our own. **Not** the copy outside, which does not exist (R-95) | – | Designed |
 | **Watcher** | A small script that looks every minute and raises alarms | – | Designed |
 | **Test system** | A second BidCad with invented drawings, for trying things out | – | Designed |
 
 ## Rights
 
-Four words, always the same ones ([ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md#44-one-source-of-permissions-r-78)). They stand in one file, `crates/server-core/permissions.json`.
+Three words, always the same ones ([ADR-0009 §4.4](../adr/0009-web-accounts-sessions-and-ai.md#44-one-source-of-permissions-r-78)). They stand in one file, `crates/server-core/permissions.json`. (Until P15.2b changes it, the file has a fourth one, `download`.)
 
 | Right | Means |
 |---|---|
-| `look` | See the drawing on the screen, its history too |
-| `download` | Get it as a DXF file |
+| `look` | See the drawing on the screen, its history too, and get it as a DXF file |
 | `edit` | Change it |
 | `use` | Everything else: export, print, render, video, AI |
 
