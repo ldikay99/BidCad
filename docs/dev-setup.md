@@ -12,7 +12,7 @@ Versions installed on the reference machine (use these or newer stable releases)
 | wasm-bindgen CLI | 0.2.129 | must match the `wasm-bindgen` crate version exactly |
 | wasm-opt (binaryen) | 133 | installed in `~/.local/bin` |
 | Node.js | 24.21 | |
-| pnpm | 12.11 | |
+| pnpm | 12.15 | |
 | Docker + Compose v2 | 29.1 | services only |
 | shellcheck, curl, psql, iproute2 (`ss`) | any recent | used by the scripts and for manual checks |
 
