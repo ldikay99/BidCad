@@ -310,8 +310,8 @@ Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` o
 ### 5.6 Never crash, never lose work
 1. Engine discipline inherited: no `unwrap/expect/panic!/unreachable!/todo!/unimplemented!` in production code, no `unsafe`, hostile-input rules, bounded recursion, regression test for every crash fix. Enforced by crate-level `#![deny(clippy::unwrap_used, …)]` and the gate.
 2. Worker containment: if the engine worker traps (wasm `unreachable`, OOM), the main thread receives `error`/`crash`, keeps the UI alive, spawns a new worker and **restores from the journal**.
-3. Journal: after every committed revision the worker appends the `committed` records (ADR-0005) to an IndexedDB op-log and writes a full DXF snapshot every N ops or T seconds (configurable `SAVETIME`). Recovery = last snapshot + replay ops (deterministic engine).
-4. Server: each request handler runs the engine in a blocking task with timeouts and memory caps; panics are caught (`panic=unwind` on native), logged, and turned into 500s without killing the process.
+3. Journal: after every committed revision the worker appends the `committed` records (ADR-0005) to an IndexedDB op-log and writes a full DXF snapshot every N ops or T seconds (configurable `SAVETIME`). Recovery = last snapshot + replay ops (deterministic engine). *From P15.5c on (ADR-0009 §3):* records hold the result of a step, and recovery is the last version plus the records, applied and not run.
+4. Server: it never runs the engine (R-90); panics are caught (`panic=unwind` on native), logged, and turned into 500s without killing the process.
 
 ### 5.7 Backend (`apps/server` + `crates/server-core`)
 Rewritten 2026-12-24. The decision is ADR-0009 (`docs/adr/0009-web-accounts-sessions-and-ai.md`), the resources are in `docs/architecture/resources.md`. In short:
@@ -533,22 +533,23 @@ Goal: sell BidCad as licences or memberships; AI-operable; customizable end to e
 Goal: BidCad is hosted and paid per person (R-62 to R-70). Everyone logs in at one place, never loses work, uses their own AI on the drawing that is open, and nobody reaches what belongs to another. Approved by the owner 2026-12-24.
 Replaces "no accounts" in §5.7, phase 7 and phase 13. Values the owner can still change: a place is given to another person at most once in 30 days; 7 days after a failed payment before read only.
 - P15.1 ADR-0009: accounts, one place at a time, tenancy, saving, MCP on the open drawing, memberships; threat model. — `software-architect`; review `security-auditor` (opus)
-- P15.2 Server base (P7.1), schema with an owner on every row checked by server and database (P7.2, row-level security), test databases (P7.9), and the table of isolation tests that fails the gate when a route has none.; the mechanism against doing things twice (first part of P15.22); `scripts/test-db.sh` — `backend-engineer`; review `security-auditor` (opus)
-- P15.3 Accounts: sign up, mail confirmation, log in, recover and change password or mail (current password asked, notice by mail). — `backend-engineer`
-- P15.4 One place at a time: notice with browser and time, confirm or cancel, tabs of one browser are one place, session tied to a key the browser does not hand out. — `backend-engineer`; review `security-auditor` (opus)
+- P15.2a Frame and database: empty crates, all tables of ADR-0009 §8.1, roles, policies, `may`, `end_session`, `permissions.json`, SQL tests, `scripts/test-db.sh`. — `backend-engineer`
+- P15.2b Server base: configuration, connections, nothing twice (first part of P15.22), errors, messages of the socket, frame of the isolation tests, layer rule, gate stage, `server_has_no_engine`, S14. After the frame of P15.2a. — `backend-engineer`
+- P15.3 Accounts: sign up, mail confirmation, log in, recover and change password or mail (current password asked, notice by mail); finding 20 (login), 25 (which browser is new), S6, S7, S18 (mail), S19. — `backend-engineer`
+- P15.4 One place at a time: notice with browser and time, confirm or cancel, tabs of one browser are one place, session tied to a key the browser does not hand out; findings 20 (sockets), 26, S3, S5, S7. — `backend-engineer`; review `security-auditor` (opus)
 - P15.5 Continuous saving and versions on the server, built on the recovery journal; work done offline comes back as a version of its own and never overwrites newer work. — `wasm-bridge-engineer`
-- P15.5a Engine records that can be replayed alone (name of the drawing, paste after a snapshot, undo), digest, test over every command. Before the rest of P15.5. — `rust-core-engineer`
-- P15.5b Drawings, one writer each, log and versions on the server. — `backend-engineer`
-- P15.5c Journal per account and drawing, sealed, storage errors said, uploader, separate versions. — `wasm-bridge-engineer`
-- P15.5d Opening safely: a drawing whose records do not replay opens at the last good state; records of other people replay in a separate engine that is thrown away (ADR-0009, findings 7 and 9). — `wasm-bridge-engineer`
+- P15.5a Records that hold the result of a step, versions in the same exact format, digest, undo and redo as ordinary records, one call of an AI one step; one function checks file, record and version, each fuzzed; every released format stays readable, sample files in the gate. — `rust-core-engineer`
+- P15.5b Drawings, one writer each, log and versions on the server; findings 21, 22, 25 (counted at every opening), S1, S2, S4, S11 to S13, S15, S18. — `backend-engineer`
+- P15.5c Journal per account and drawing, sealed, storage errors said, uploader, separate versions; finished files sealed (24); recovery after a crash from the same journal. — `wasm-bridge-engineer`
+- P15.5d Opening safely: version and records in a worker of its own with the checks of a file; what does not open shows the last good state; the engine keeps to the rights; a download makes a DXF and nothing else. After P15.5a and P15.9a. — `wasm-bridge-engineer`
 - P15.6 Handing over the session without loss: pending work goes up before the other place closes; tests that cut the network, close hard and take the session in the middle of a command. — `test-engineer`
 - P15.7 Pages: sign up, log in, "open elsewhere", drawings, versions, account. — `frontend-engineer`
-- P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session. — `mcp-engineer`; review `security-auditor` (opus)
+- P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session; finding 20 (open calls). — `mcp-engineer`; review `security-auditor` (opus)
 - P15.9 Short list of reviewed MCP tools for the web, no files of the computer; a test fails when another tool shows up; what the AI does is undone in one step; deleting and sharing ask the person. — `mcp-engineer`
 - P15.9a File of allowed tools and commands, with the test that fails for a new one. — `mcp-engineer`
-- P15.9b Calls of the AI in the open tab, one undo step each. After P15.8. — `mcp-engineer`
+- P15.9b Calls of the AI in the open tab, one undo step each. After P15.8; finding 26 (jobs of an AI). — `mcp-engineer`
 - P15.10 Companies: owner, administrator, member; places bought, given and taken back; drawings stay with the company. — `backend-engineer`
-- P15.11 Memberships: monthly, quarterly, yearly, part of a period, failed payment, read only but always able to open and download; payment provider behind one interface (provider open: owner decides the country). — `backend-engineer`
+- P15.11 Memberships: monthly, quarterly, yearly, part of a period, failed payment, read only but always able to open and download; payment provider behind one interface (provider open: owner decides the country); finding 23, S16, S17; can start after P15.2 with a pretended provider. — `backend-engineer`
 - P15.12 Final pass over the isolation tests of P15.2: each wall switched off in turn, former members, races. — `test-engineer`; review `security-auditor` (opus)
 - P15.13 Load: hundreds of simulated people with an AI; heavy work stays on the customer's computer; Times Square as the heavy file. — `performance-engineer`
 - P15.14 Formats: DWG on the web first (P7.5), then DGN, DWF and IFC; Revit and SketchUp files researched, no promise. — `file-formats-engineer`
@@ -556,15 +557,15 @@ Replaces "no accounts" in §5.7, phase 7 and phase 13. Values the owner can stil
 - P15.16 Complete security review before opening to the public, by us and by somebody from outside (ADR-0009 §9.4). — `security-auditor`
 - P15.17 Later: one-time codes and authenticator apps (R-67). — `backend-engineer`
 - P15.18 Help > Licenses: one plain list of the libraries that reach the customer, with licence and address, made from the lock files, and a check that fails when one is missing (R-74). — `compliance-auditor` + `frontend-engineer`
-- P15.19 ADR and setup of hosting: address, TLS, proxy, monitoring, mail delivery. — `software-architect`
-- P15.19b Copy outside the server, storage outside for old versions, monthly test of a restore (ADR-0009 §8.7): planned, **not now** (R-95); starts only on the owner's word. — `devops-engineer`
-- P15.20 Terms, privacy, export and deletion of an account, invoices. — `backend-engineer`
+- P15.19 Hosting. First on paper (ADR-0011): the seven points of ADR-0009 §8.4, alarms, mail, second address (S8, S9). Then a test system with invented drawings, reachable from outside, sign-up closed (S10), before P15.8. — `software-architect`
+- P15.19b Copy outside the server, storage outside for old versions, monthly test of a restore (ADR-0009 §8.7): planned, **not now** (R-95); starts only on the owner's word; S20. — `devops-engineer`
+- P15.20 Terms, privacy, export and deletion of an account, invoices; the terms say what is lost with the disk (ADR-0009 §8.7). — `backend-engineer`
 - P15.21 Architecture documents in `docs/architecture/` with diagrams (R-89): overview and parts, hosting, data, processes step by step, states, roles and screens, security, operation, tests; one glossary; a check that every diagram is readable by GitHub. — `software-architect` with `backend-engineer`, `frontend-engineer`, `devops-engineer`, `test-engineer`, `security-auditor`, `docs-writer`
 - P15.22 Nothing happens twice (R-88): one key per action of a person, repeated requests answer the same, payment events once, a daily comparison with the payment provider, tests with double clicks and repeated, late and swapped events. — `backend-engineer`
 - P15.23 Plan of resources of the server (`docs/architecture/server-baseline.md`): share for BidCad, disk per person and history, where files live, copies, alarms, when to move to a server of its own; a test that proves no 2D, 3D, render or export ever runs on the server (R-90). — orchestrator + `devops-engineer`
-- P15.23a Measure the history with real steps (`docs/architecture/resources.md`): size of steps, versions and differences, block size and level of compression, time to open, small to huge drawings — `performance-engineer`
-- P15.23b Simulate 100, 500 and 1,000 people against the server program, use of memory, processor, connections and disk per person; after P15.5b — `performance-engineer`
-- P15.24 Exports keep what was chosen (R-94): a picture that does not fit in memory is made in parts instead of refused (`render3d.ts` `renderSize`); paper at the best quality no longer goes from 300 to 200 dpi by itself (`renderFormats.ts` `resolutionOf`); no other video container than the one shown and accepted; a render under way counts as activity for the logout of R-82. — `gpu-renderer-engineer`
+- P15.23a Measure the history with real steps (`docs/architecture/resources.md`): size of steps, versions and differences, block size and level of compression, time to open, small to huge drawings; block size at 4 MiB per drawing and 64 MiB per account, on the new records; confirms or corrects the 10 GB of the database. — `performance-engineer`
+- P15.23b Simulate 100, 500 and 1,000 people against the server program, use of memory, processor, connections and disk per person; after P15.5b; an AI at the highest speed for hours; the rows of 1,000 people fit the database. — `performance-engineer`
+- P15.24 Exports keep what was chosen (R-94): a picture that does not fit in memory is made in parts instead of refused (`render3d.ts` `renderSize`); paper at the best quality no longer goes from 300 to 200 dpi by itself (`renderFormats.ts` `resolutionOf`); no other video container than the one shown and accepted; a render under way counts as activity for the logout of R-82; a render counts as activity only if it began within 12 hours after the person's last touch. — `gpu-renderer-engineer`
 
 ### Phase 14 — BidCad as a program to sell (added 2026-12-22, owner request; executable and installer DROPPED by the owner 2026-12-24, R-62)
 Goal: one executable the customer opens; it shows BidCad in the browser from localhost and lets an AI drive it over MCP, without the project and without readable code. One payment. Nothing that runs on a customer's computer is impossible to copy: the aim is that copying costs more than buying.

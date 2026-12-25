@@ -18,6 +18,16 @@
 
 ## 2026-12-24
 
+### 2026-12-24 22:13 -05 — The design of the web version accepted, the plan of resources started
+- **What changed:** P15.1: ADR-0009 accepted after two security reviews (19 and 7 findings, all worked in or openly accepted). docs/architecture/resources.md: the customer's computer does all 2D and 3D work, 1,000 steps of history and a version every 200, no copy outside the server for now (R-95). P15.2 split in two; the old text about identity and an engine on the server is out of plan.md and the server agent's instructions. All 863 browser tests of the interface pass on the joining branch (853 at the first run, 10 when repeated with less load).
+- **Files:** docs/adr/0009, docs/architecture/{resources,server-baseline}.md, REGLAS.md (R-94, R-95), TAREAS.md, plan.md, .claude/agents/backend-engineer.md, .claude/skills/axum-backend
+- **Commits:** 734e2f62 and this one
+- **Gate:** documents only on main; engine 22 not delivered yet
+- **Push:** with this entry
+- **Agents/models:** software-architect (opus) twice, security-auditor (opus), orchestrator (opus)
+- **Cleanup:** worktrees and branches of P15.1b, P15.1c and P11.46c removed
+- **Notes:** Running: P15.5a, P15.14a, P15.23a, P15.24, P11.24, P11.38, P11.45; starting: P15.2a, P15.9a, P15.19 on paper.
+
 ### 2026-12-24 21:22 -05 — The company's server measured, read only; rules R-87 to R-93
 - **What changed:** Looked at the company's server without changing anything: 4 cores at 15 to 19 % on average, 9.1 GB of memory and 127 GB of disk free, 49 containers. Disk is what limits BidCad there. New rules: no rate limit on MCP, nothing happens twice, architecture documents by all trades, the customer's computer does all 2D and 3D work, everything written in the project and not in an AI's memory.
 - **Files:** docs/architecture/server-baseline.md, REGLAS.md, plan.md, TAREAS.md

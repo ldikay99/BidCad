@@ -1172,7 +1172,7 @@ Not followed, with the source: the first review calls the default check of `Orig
 | **B. Records and versions** (P15.5a, under way) | `crates/doc/src/{change,digest}*`, `crates/engine/src/{record,undoctl}*`, the files in `cmd/` that need it, the checks of the reader in `crates/dxf` | §3.1 for every command; one function checks file, record and whole drawing, each fuzzed; sample files of format 1 in the gate; one call of an AI is one step, also inside a group of the person |
 | **C. Data file of tools and commands** (P15.9a) | `crates/mcp/web-tools.json`, `crates/mcp/src/web.rs` | Every command classified for the AI and for `look`; the test fails for a new one |
 | **Measuring the history** (P15.23a, under way; its last figures with the records of B) | its own scripts, `docs/performance.md` | Every "to be measured" of §3.6 has its figure; A1 gets all values for `history.json`; the 10 GB of the database are confirmed or corrected |
-| **Hosting on paper** (P15.19, first part) | `docs/adr/0010-*.md` | The seven points of §8.4, alarms, mail, the second address, and the test system of S10 are decided |
+| **Hosting on paper** (P15.19, first part) | `docs/adr/0011-*.md` | The seven points of §8.4, alarms, mail, the second address, and the test system of S10 are decided |
 
 **After A1 and A2, all side by side.** Until G is ready they use a fixed test session. O needs no server and starts as soon as B and C are in.
 
