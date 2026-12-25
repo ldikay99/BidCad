@@ -142,6 +142,10 @@
 - **R-87** · 2026-12-24 · **No rate limit on MCP**: AIs work very fast and limiting them would kill the product. Rate limits belong in other places (logging in, recovering a password, signing up). (original: "aquí meter rate limit en mcp no tiene sentido, en absoluto")
 - **R-88** · 2026-12-24 · **Nothing happens twice**: a double click, a repeated request or a repeated event never charges twice, never fails to charge, never creates or deletes anything twice.
 - **R-89** · 2026-12-24 · **The architecture is documented in `docs/` the way a whole software company would do it**: complete architecture, complete flow diagram, process diagrams and the rest that each trade needs, not only the architect's view.
+- **R-90** · 2026-12-24 · **The computer of the person provides the resources for everything in 2D and 3D**, whether they work on the web by hand or through MCP: drawing, 3D, renders, videos and exports. Our server never does that work. A hundred people at once must not bring it down.
+- **R-91** · 2026-12-24 · **BidCad is hosted on the company's own server** (4 cores, 16 GB, shared with its other products). The other servers in the owner's SSH configuration belong to other projects and are not used.
+- **R-92** · 2026-12-24 · **Everything is written down in the project, not in the memory of an AI**: rules, decisions, plans and what is left. Whoever opens another session must find it all here.
+- **R-93** · 2026-12-24 (said 2026-12-22) · Work for the owner to look at is left as local files in their downloads folder, never as pages on another service; progress messages carry the real clock time.
 
 ## Derived operating rules (from the above, binding)
 

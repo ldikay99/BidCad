@@ -264,6 +264,7 @@ Order: the 3D work of phase 11 is closed first; the design (P15.1) goes on meanw
 - [ ] P15.20 Terms, privacy, export and deletion of an account, invoices — `backend-engineer` (sonnet)
 - [ ] P15.21 Architecture documents in `docs/architecture/` with diagrams (R-89): overview and parts, hosting, data, processes step by step, states, roles and screens, security, operation, tests; one glossary; a check that every diagram is readable by GitHub — `software-architect` (opus) with `backend-engineer`, `frontend-engineer`, `devops-engineer`, `test-engineer`, `security-auditor`, `docs-writer`
 - [ ] P15.22 Nothing happens twice (R-88): one key per action of a person, repeated requests answer the same, payment events once, a daily comparison with the payment provider, tests with double clicks and repeated, late and swapped events — `backend-engineer` (opus)
+- [ ] P15.23 Plan of resources of the server (`docs/architecture/server-baseline.md`): share for BidCad, disk per person and history, where files live, copies, alarms, when to move to a server of its own; a test that proves no 2D, 3D, render or export ever runs on the server (R-90) — orchestrator + `devops-engineer` (sonnet)
 
 ## Phase 14 — BidCad as a program to sell (executable and installer dropped by the owner 2026-12-24, R-62: BidCad is hosted; what still applies moves to phases 7, 12 and 13)
 Goal: one executable with localhost interface and MCP, unreadable code, one-payment licence. Details and open owner decisions in `plan.md`.

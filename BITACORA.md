@@ -18,6 +18,16 @@
 
 ## 2026-12-24
 
+### 2026-12-24 21:22 -05 — The company's server measured, read only; rules R-87 to R-93
+- **What changed:** Looked at the company's server without changing anything: 4 cores at 15 to 19 % on average, 9.1 GB of memory and 127 GB of disk free, 49 containers. Disk is what limits BidCad there. New rules: no rate limit on MCP, nothing happens twice, architecture documents by all trades, the customer's computer does all 2D and 3D work, everything written in the project and not in an AI's memory.
+- **Files:** docs/architecture/server-baseline.md, REGLAS.md, plan.md, TAREAS.md
+- **Commits:** this one
+- **Gate:** n/a
+- **Push:** with this entry
+- **Agents/models:** orchestrator (opus)
+- **Cleanup:** nothing left on the server
+- **Notes:** Next: the plan of resources (P15.23).
+
 ### 2026-12-24 20:57 -05 — Design of the web written (ADR-0009, proposed); rules R-75 to R-79
 - **What changed:** ADR-0009 is in the repository as a proposal and under security review. The owner decided: no refunds, the owner of a company sees everything of the company and everybody else only their own, no use without a place, one source of permissions for server and interface, no switch against the AI.
 - **Files:** docs/adr/0009-web-accounts-sessions-and-ai.md, REGLAS.md, plan.md, TAREAS.md
