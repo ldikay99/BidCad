@@ -534,13 +534,16 @@ fn wheel(at: [f64; 2], delta_x: f64, delta_y: f64, trackpad: bool, ctrl: bool) -
 fn view3d_primary_drag_turns_and_a_click_still_selects() {
     let (mut f, [table, _]) = facade();
     let grab = px(&f, 1.5, 1.0, 1.0);
-    let (before, held) = (pose(&f), f.view3d.view.pick(grab).unwrap().point);
+    let before = pose(&f);
     // Pressing alone does nothing; three pixels are still a click.
     pointer(&mut f, p::PointerKind::Down, grab, 0);
     assert!(selection(&f).is_empty());
     pointer(&mut f, p::PointerKind::Move, [grab[0] + 3.0, grab[1]], -1);
     pointer(&mut f, p::PointerKind::Up, [grab[0] + 3.0, grab[1]], 0);
     assert_eq!((selection(&f), pose(&f)), (vec![table.clone()], before));
+    // Beside the handle on what is selected now.
+    let grab = px(&f, 2.9, 1.9, 1.0);
+    let held = f.view3d.view.pick(grab).unwrap().point;
     drag(&mut f, 0, grab, [grab[0] + 120.0, grab[1] + 40.0]);
     assert!((pose(&f).azimuth - before.azimuth).abs() > 0.2 && pose(&f).elevation > before.elevation);
     assert!(near(px(&f, held.x, held.y, held.z), grab, 1e-6), "the point grabbed stays");

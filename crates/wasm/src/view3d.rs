@@ -123,6 +123,8 @@ pub(crate) struct Host3d {
     pub input: crate::input3d::Input3d,
     /// The cameras one sees, and the one that is dragged.
     pub(crate) cams: crate::cameras3d::Cams,
+    /// The handle on what is selected.
+    pub(crate) hold: crate::handles3d::Hold,
     /// The tour in the view, and what is being recorded.
     pub(crate) tours: crate::tour3d::Tours3d,
     pub(crate) clock: f64,
@@ -174,6 +176,7 @@ impl Default for Host3d {
             wishes: crate::hands3d::Wishes::default(),
             input: crate::input3d::Input3d::default(),
             cams: crate::cameras3d::Cams::default(),
+            hold: crate::handles3d::Hold::default(),
             tours: crate::tour3d::Tours3d::default(),
             clock: 0.0,
             device: 0,
@@ -259,6 +262,7 @@ impl Host3d {
             self.hands = crate::hands3d::Hands::default();
             self.wishes = crate::hands3d::Wishes::default();
             self.cams = crate::cameras3d::Cams::default();
+            self.hold = crate::handles3d::Hold::default();
             self.view.set_scene(Arc::new(Scene::default()));
             self.dress(uid);
         }
@@ -266,7 +270,7 @@ impl Host3d {
         let later = !other && s.lisp_busy() && self.making.scene_ms > 30.0;
         let changed = self.shown.as_ref().is_none_or(|k| other || !Arc::ptr_eq(&k.doc, &doc));
         let again = self.wishes.remake && !later && !self.making.building();
-        let build = again || (changed && (other || (!later && self.input.drag.is_none())));
+        let build = again || (changed && (other || (!later && self.input.drag.is_none() && !self.hold.pulls())));
         if build {
             if let Some(k) = self.shown.as_ref().filter(|_| changed && !other) {
                 self.wishes.follow(&k.doc, &doc);
@@ -708,7 +712,7 @@ impl Host3d {
         // Water and signs move on; while a tour plays or stands still, with its time.
         self.view.set_time(self.tours.time().unwrap_or_else(|| (now / MOVES_MS).floor() * MOVES_MS / 1000.0));
         // Whoever moves the camera wants to see it move, and uploading takes its share.
-        let moving = self.input.drag.is_some() || pressed || self.touring || self.view.camera().moving();
+        let moving = self.input.drag.is_some() || self.hold.pulls() || pressed || self.touring || self.view.camera().moving();
         let slice = if moving || beside || self.uploads > 0 { SHARED_MS } else { SLICE_MS };
         let (since, drew) = (begun - self.last.0, std::mem::take(&mut self.last.1));
         if drew {
@@ -728,6 +732,7 @@ impl Host3d {
             self.view.camera_mut().tick(now);
         }
         self.mark_cameras(s);
+        self.mark_handle(s);
         // Going through a large drawing took this frame; setting up the first picture takes another.
         if opens && self.making.building() && crate::render::now() - begun > SHARED_MS {
             self.say(r.textures());
@@ -822,6 +827,8 @@ impl Host3d {
             self.keys = 0;
             self.tours.pause();
             self.input = crate::input3d::Input3d::default();
+            self.view.put_back();
+            self.hold = crate::handles3d::Hold::default();
             if self.loading.in_frames() {
                 self.loading.done();
             }

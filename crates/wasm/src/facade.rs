@@ -412,7 +412,10 @@ impl<R: Renderer> Facade<R> {
             Request::CmdCancel => {
                 self.view3d.input.cancel_window();
                 self.view3d.drop_camera(s);
-                s.cancel();
+                // What is on its way with the handle goes back, and stays selected.
+                if !self.view3d.drop_handle(s) {
+                    s.cancel();
+                }
                 none
             }
             Request::MTextUpdate(prm) => {
@@ -523,6 +526,8 @@ impl<R: Renderer> Facade<R> {
                 let hs = map::handles(&prm.handles).map_err(|m| err(ErrorCode::Protocol, m))?;
                 let d = s.doc().map_err(engine_err)?;
                 let hs: Vec<Handle> = hs.into_iter().filter(|h| d.entity(*h).is_some()).collect();
+                // What is pulled is not selected any more.
+                self.view3d.drop_handle(s);
                 s.set_selection(hs);
                 none
             }
@@ -1079,7 +1084,7 @@ impl<R: Renderer> Facade<R> {
         let plain = !(m.ctrl || m.alt || m.meta);
         match e.key.as_str() {
             // A selection window of the 3D view goes first.
-            "Escape" if self.view3d.input.cancel_window() => {}
+            "Escape" if self.view3d.input.cancel_window() || self.view3d.drop_handle(&self.session) => {}
             "Escape" => self.session.cancel(),
             "Enter" | " " if plain => {
                 let r = self.session.input(engine::Input::Enter);

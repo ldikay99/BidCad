@@ -269,6 +269,7 @@ impl<R: Renderer> Facade<R> {
         self.halves.let_go();
         (self.press, self.pan, self.grip_press) = (None, None, None);
         self.view3d.input.let_go();
+        self.view3d.drop_handle(&self.session);
         self.view3d.view.set_over(Default::default());
         self.hover_in_plan(None);
         self.renderer.overlay(&self.session, &Overlay::default());

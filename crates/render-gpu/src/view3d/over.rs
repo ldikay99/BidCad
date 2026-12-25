@@ -153,6 +153,7 @@ impl View3d {
                 overlay::grip(&mut solid, px(q), o.grip, ppp, *state, t);
             }
         }
+        self.handle.draw(&mut solid, ppp);
         if let Some((a, b)) = o.window {
             let (p, q) = (px(a), px(b));
             let (min, max) = ([p[0].min(q[0]), p[1].min(q[1])], [p[0].max(q[0]), p[1].max(q[1])]);

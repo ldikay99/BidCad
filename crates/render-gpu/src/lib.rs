@@ -24,6 +24,7 @@
 pub mod canvas2d;
 pub mod drawing;
 pub mod gpu;
+pub mod handle;
 pub mod marks;
 pub mod mesh;
 pub mod overlay;

@@ -24,6 +24,7 @@ mod ext;
 mod facade;
 pub mod film;
 pub mod fonts;
+mod handles3d;
 mod hands3d;
 pub mod hooks;
 mod input3d;

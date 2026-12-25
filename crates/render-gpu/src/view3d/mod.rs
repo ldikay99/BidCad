@@ -23,6 +23,7 @@
 //! - Without a GPU, `View3d::draw_2d` (wasm32) paints flat faces back to front with the 2D canvas.
 
 mod camera;
+mod carry;
 mod cinema;
 mod detail;
 mod gpu;
@@ -396,6 +397,9 @@ pub struct View3d {
     over: Over3d,
     path: Marks,
     marks: Marks,
+    /// The handle on what is selected, and what somebody has in the hand.
+    handle: crate::handle::Figure,
+    carried: carry::Carried,
     section_box: Option<(Vec3, Vec3)>,
     section_plane: Option<(Vec3, Vec3)>,
     /// Kept where `n.p + d >= 0`.
@@ -581,6 +585,8 @@ impl View3d {
             over: Over3d::default(),
             path: Marks::default(),
             marks: Marks::default(),
+            handle: crate::handle::Figure::default(),
+            carried: carry::Carried::default(),
             built: moving::Built::default(),
             section_box: None,
             section_plane: None,
@@ -646,6 +652,7 @@ impl View3d {
             return;
         }
         self.lit.clear();
+        self.carried = carry::Carried::default();
         // How a material is drawn: a plain one by its row in the table, in a large scene.
         let kinds: Vec<(bool, bool)> =
             scene.materials.iter().map(|m| (coverage(m) > 0.995, m.pattern == Pattern3d::None && living::bytes(m).is_none())).collect();

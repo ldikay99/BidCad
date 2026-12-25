@@ -197,6 +197,10 @@ impl Cams {
     pub fn held(&self) -> bool {
         self.drag.is_some()
     }
+    /// The pointer is on one.
+    pub fn hovers(&self) -> bool {
+        self.hover.is_some()
+    }
 }
 
 fn away(a: [f64; 2], b: [f64; 2]) -> f64 {

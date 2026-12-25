@@ -45,7 +45,7 @@ use serde_json::Value;
 pub use bidcad_doc as doc;
 pub use bidcad_fonts as fonts;
 pub use bidcad_geom as geom;
-pub use bidcad_pick::spatial;
+pub use bidcad_pick::{outline, spatial, xf};
 pub use bidcad_render as render;
 pub use cmd::hatch::{HatchPicks, PatternChoice, PickMode, pattern_choices};
 pub use cmd::model3d::tour_preview;
