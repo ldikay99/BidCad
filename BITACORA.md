@@ -18,6 +18,16 @@
 
 ## 2026-12-25
 
+### 2026-12-25 07:17 -05 — Engine 23: exports as chosen, large pictures in parts, films twice as fast
+- **What changed:** P15.24: an export keeps the size, the dpi, the kind of file and the depth that were chosen, or says before the start that it cannot; 11 silent changes corrected; pictures up to 150 million pixels are made in parts, equal bit for bit to one piece (24 x 36 in at 300 dpi made in the browser), and carry their dpi. P11.45: a tour of a building is made two to three times faster and the parts that move in a realistic film move on the card without packing the scene anew. P11.46: the first picture of a new device on one OpenGL driver is whole (pictures and films outside the browser). P15.23a: the history of a drawing measured with its final form.
+- **Files:** crates/raytrace, raytrace-gpu, film, scene, wasm-render, wasm-trace, io, render, engine, mcp; packages/engine-client, workbench, i18n; docs/architecture/storage-figures.md; xtask size limits
+- **Commits:** main brought to e98af0e3
+- **Gate:** no full gate; affected parts: 1,925 of 1,925 Rust tests, 64 of 64 browser tests on Chromium, 112 of 112 engine-client, 233 of 234 workbench (a date test ran out of time while the machine was busy; alone 5 of 5), types, biome, layers, branding, generated types clean
+- **Push:** pushed to origin/main
+- **Agents/models:** gpu-renderer-engineer (opus), performance-engineer (opus), orchestrator (opus)
+- **Cleanup:** copies for reviewers and temporary target directories removed
+- **Notes:** The card's module grew from 309 to 406 KiB gzip because it now moves the parts of a film itself; limits raised to 416 KiB, to be lowered with P15.25. Open: P11.46e (first image of a video in the browser), P15.24b (rest of the exports). The full suite is P11.41.
+
 ### 2026-12-25 05:20 -05 — Architecture documents complete, database of the server, whole first picture of a film
 - **What changed:** docs/architecture/ is complete (P15.21): overview, processes, states, data, screens and rights, operation, security, tests, resources, figures, glossary; 65 diagrams checked by a script that is now part of the gate. The database of the server is in main (P15.2a). Figures of the history of drawings, first part (P15.23a). The first picture of a new graphics device had holes now and then (about one device in ten): a small picture is drawn and read back first; 0 of 2,880 devices failed with it. Agents' instructions no longer ask for complete suites (R-44). Raw markup in a page is an error. A shared turn ends after 90 minutes.
 - **Files:** docs/architecture (13 documents), docs/adr 0009 and 0011, docs/legal, crates/server-core, scripts/history, scripts/{heavy,gate,test-db}.sh, scripts/check-diagrams*.mjs, crates/render-gpu/src/view3d, .claude/agents, .claude/skills, biome.json, TAREAS.md
