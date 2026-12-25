@@ -56,16 +56,18 @@ pub use camera::{exterior_camera, interior_camera, look_at};
 pub use conduct::{Conductor, Part, Round, Task};
 pub use denoise::Noisy;
 pub use film::{Film, MAX_PIXELS, MAX_SAMPLES, MAX_SIDE, Tile, TileSamples};
-pub use finish::{Darkroom, Light, Recipe};
+pub use finish::{Darkroom, Light, Recipe, Shrink, Strips};
 pub use flat::Source;
 pub use preview::{MAX_PREVIEW, Shape, preview};
-pub use render::{Developer, Job, Renderer, TILE, active_camera, render, render_light};
+pub use render::{Developer, Job, RAW, Renderer, TILE, active_camera, render, render_light};
 pub use sky::{Daylight, SKY_IRRADIANCE, SUN_IRRADIANCE};
 pub use tonemap::FIXED as FIXED_EXPOSURE;
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
-    #[error("the image must be between 1 and {MAX_SIDE} pixels on each side and {MAX_PIXELS} in total, not {width} x {height}")]
+    #[error(
+        "the image must be between 1 and {MAX_SIDE} pixels on each side, and {MAX_PIXELS} in total when it is made in one piece, not {width} x {height}"
+    )]
     Size { width: u32, height: u32 },
     #[error("the number of samples must be between 1 and {MAX_SAMPLES}, not {0}")]
     Samples(u32),

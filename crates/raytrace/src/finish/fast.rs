@@ -31,7 +31,7 @@ pub(super) fn pow(x: f32, y: f32) -> f32 {
 
 /// To a half float; what is no light is none.
 #[inline(always)]
-pub(super) fn half(x: f32) -> u16 {
+pub(crate) fn half(x: f32) -> u16 {
     let x = if x > 0.0 { x.min(MOST) } else { 0.0 };
     (((x * f32::from_bits(0x0780_0000)).to_bits() + 0x1000) >> 13) as u16
 }

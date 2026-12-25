@@ -11,16 +11,19 @@ pub mod card;
 mod fast;
 mod maps;
 mod recipe;
+mod strips;
 
 use bidcad_doc::Grade3d;
 
 use crate::denoise::rows;
 use crate::math::V3;
 use crate::tonemap;
-use fast::{full, half, log2, smooth};
+pub(crate) use fast::half;
+use fast::{full, log2, smooth};
 use maps::{CELL, Small};
 pub use recipe::{HEAD, Needs, Recipe, SIDE};
 use recipe::{LIFT, STOPS};
+pub use strips::{Shrink, Strips};
 
 /// The light of a finished picture: exposed, balanced and without noise, but before the film.
 /// Half floats: red, green, blue, and how much of the pixel shows something (the sky is 0).
@@ -28,6 +31,8 @@ use recipe::{LIFT, STOPS};
 pub struct Light {
     pub width: u32,
     pub height: u32,
+    /// The first row that is held: not 0 where a picture comes in strips ([`Strips`]).
+    first: u32,
     px: Vec<[u16; 4]>,
 }
 
@@ -46,7 +51,7 @@ impl Light {
                 *o = [half(c.x), half(c.y), half(c.z), half(a.min(1.0))];
             }
         });
-        Light { width, height, px }
+        Light { width, height, first: 0, px }
     }
 
     /// From eight bytes a pixel, as [`Light::bytes`] gives them and the card leaves them. `None`
@@ -57,17 +62,26 @@ impl Light {
         if n == 0 || !rest.is_empty() || px.len() as u64 != n {
             return None;
         }
-        let px = px.iter().map(|b| std::array::from_fn(|i| u16::from_le_bytes([b[2 * i], b[2 * i + 1]]))).collect();
-        Some(Light { width, height, px })
+        Some(Light { width, height, first: 0, px: px.iter().map(pixel).collect() })
     }
 
     pub fn bytes(&self) -> Vec<u8> {
         self.px.iter().flatten().flat_map(|h| h.to_le_bytes()).collect()
     }
 
+    fn px_at(&self, x: usize, y: usize) -> [u16; 4] {
+        let y = y.wrapping_sub(self.first as usize);
+        self.px.get(y.saturating_mul(self.width as usize).saturating_add(x)).copied().unwrap_or_default()
+    }
+
     fn at(&self, x: usize, y: usize) -> [f32; 3] {
-        let [r, g, b, _] = self.px.get(y * self.width as usize + x).copied().unwrap_or_default();
+        let [r, g, b, _] = self.px_at(x, y);
         [r, g, b].map(full)
+    }
+
+    /// The row after the last one that is held.
+    fn end(&self) -> u32 {
+        self.first + (self.px.len() / self.width.max(1) as usize) as u32
     }
 
     /// The same smaller, at most `side` pixels along its longer side: for a first look.
@@ -77,38 +91,24 @@ impl Light {
         if w.max(h) <= side {
             return self.clone();
         }
-        let k = f64::from(w.max(h)) / f64::from(side);
-        let to = |n: u32| ((f64::from(n) / k).round() as u32).clamp(1, side);
-        let (nw, nh) = (to(w), to(h));
-        // (Every pixel belongs to one of the new ones: no step of the picture is missed.)
-        let span = |i: u32, n: u32, all: u32| {
-            let at = |i: u32| (u64::from(i) * u64::from(all) / u64::from(n)) as usize;
-            at(i)..at(i + 1).max(at(i) + 1)
-        };
-        Light::new(nw, nh, |i| {
-            let (x, y) = (i as u32 % nw, i as u32 / nw);
-            let (mut s, mut a, mut n) = (V3::ZERO, 0.0, 0.0);
-            for j in span(y, nh, h) {
-                for i in span(x, nw, w) {
-                    let c = self.px.get(j * w as usize + i).copied().unwrap_or_default();
-                    // One lamp of a pixel does not take over the whole cell.
-                    s += V3::from([c[0], c[1], c[2]].map(|v| full(v).min(maps::FLOODS)));
-                    a += full(c[3]);
-                    n += 1.0;
-                }
-            }
-            (s * (1.0 / n), a / n)
-        })
+        let mut out = Shrink::new(w, h, side);
+        out.take(&self.px);
+        out.finish()
     }
 
     /// For a transparent background: what lies at an edge without the sky that shone through it.
     pub fn cut_out(&self) -> Light {
+        Light { px: self.cut_rows(0..self.height), ..*self }
+    }
+
+    /// The same for some rows; two more on both sides make a difference to them.
+    fn cut_rows(&self, part: std::ops::Range<u32>) -> Vec<[u16; 4]> {
         let (w, h) = (self.width as i64, self.height as i64);
         let near = |x: i64, y: i64, part: &dyn Fn(f32) -> bool| {
             let (mut s, mut n) = (V3::ZERO, 0.0f32);
             for (i, j) in (-2..=2).flat_map(|j| (-2..=2).map(move |i| (x + i, y + j))) {
                 if (0..w).contains(&i) && (0..h).contains(&j) {
-                    let c = self.px.get((j * w + i) as usize).copied().unwrap_or_default();
+                    let c = self.px_at(i as usize, j as usize);
                     if part(full(c[3])) {
                         s += V3::from([c[0], c[1], c[2]].map(full));
                         n += 1.0;
@@ -117,19 +117,27 @@ impl Light {
             }
             (n > 0.0).then(|| s * (1.0 / n))
         };
-        Light::new(self.width, self.height, |i| {
-            let c = self.px.get(i).copied().unwrap_or_default();
+        let of = |x: i64, y: i64| {
+            let c = self.px_at(x as usize, y as usize);
             let (a, own) = (full(c[3]), V3::from([c[0], c[1], c[2]].map(full)));
-            let (x, y) = (i as i64 % w, i as i64 / w);
             // A thin twig has nothing solid beside it: what the sky leaves of it is its own.
             let clean = |solid: f32| {
                 near(x, y, &|a| a >= solid)
                     .or_else(|| near(x, y, &|a| a <= 0.0).map(|sky| ((own - sky * (1.0 - a)) * (1.0 / a.max(0.1))).max(V3::ZERO)))
             };
             let c = if a <= 0.0 || a >= 0.98 { own } else { clean(0.98).unwrap_or(own) };
-            (c, a)
-        })
+            [half(c.x), half(c.y), half(c.z), half(a.min(1.0))]
+        };
+        let mut out = vec![[0; 4]; (part.end.saturating_sub(part.start) as usize) * self.width as usize];
+        rows(&mut out, self.width as usize, |y, row| {
+            row.iter_mut().enumerate().for_each(|(x, o)| *o = of(x as i64, i64::from(part.start) + y as i64));
+        });
+        out
     }
+}
+
+fn pixel(b: &[u8; 8]) -> [u16; 4] {
+    std::array::from_fn(|i| u16::from_le_bytes([b[2 * i], b[2 * i + 1]]))
 }
 
 /// What a grade asks for, as one row of words for a driver of the card: which parts of a [`card::Plan`]
@@ -177,50 +185,59 @@ impl Darkroom {
 
     /// The picture: rows from the top, sRGB, four bytes a pixel, opaque. `seed` changes the grain.
     pub fn picture(&mut self, g: &Grade3d, seed: u32) -> Vec<u8> {
-        let w = self.light.width as usize;
-        let mut out = vec![[0u8; 4]; self.light.px.len()];
-        match Recipe::new(g, seed) {
-            None => rows(&mut out, w, |y, row| {
-                for (x, o) in row.iter_mut().enumerate() {
-                    *o = tonemap::curve(V3::from(self.light.at(x, y)), 1.0);
-                }
-            }),
-            Some(r) => {
-                self.prepare(r.needs());
-                let this = &*self;
-                rows(&mut out, w, |y, row| {
-                    this.row(&r, y, &mut |x, c| {
-                        if let Some(o) = row.get_mut(x) {
-                            let [r, g, b] = c.map(|v| (v * 255.0 + 0.5) as u8);
-                            *o = [r, g, b, 255];
-                        }
-                    })
-                });
-            }
+        let r = self.recipe(g, seed);
+        self.bytes_of(r.as_ref(), 0..self.light.height).into_flattened()
+    }
+
+    /// What a grade does, with what it needs of the surroundings made.
+    fn recipe(&mut self, g: &Grade3d, seed: u32) -> Option<Recipe> {
+        let r = Recipe::new(g, seed);
+        if let Some(r) = &r {
+            self.prepare(r.needs());
         }
-        out.into_iter().flatten().collect()
+        r
+    }
+
+    /// Some rows of the picture; one more on both sides makes a difference to them.
+    fn bytes_of(&self, r: Option<&Recipe>, part: std::ops::Range<u32>) -> Vec<[u8; 4]> {
+        let w = self.light.width as usize;
+        let mut out = vec![[0u8; 4]; part.end.saturating_sub(part.start) as usize * w];
+        rows(&mut out, w, |y, row| {
+            let y = part.start as usize + y;
+            match r {
+                None => row.iter_mut().enumerate().for_each(|(x, o)| *o = tonemap::curve(V3::from(self.light.at(x, y)), 1.0)),
+                Some(r) => self.row(r, y, &mut |x, c| {
+                    if let Some(o) = row.get_mut(x) {
+                        let [r, g, b] = c.map(|v| (v * 255.0 + 0.5) as u8);
+                        *o = [r, g, b, 255];
+                    }
+                }),
+            }
+        });
+        out
     }
 
     /// The same finer, 65535 the brightest, with what shows something in the fourth number: for
     /// files that keep more than a screen shows.
     pub fn deep(&mut self, g: &Grade3d, seed: u32) -> Vec<[u16; 4]> {
+        let r = self.recipe(g, seed);
+        self.deep_of(r.as_ref(), 0..self.light.height)
+    }
+
+    fn deep_of(&self, r: Option<&Recipe>, part: std::ops::Range<u32>) -> Vec<[u16; 4]> {
         let w = self.light.width as usize;
-        let mut out = vec![[0u16; 4]; self.light.px.len()];
-        let r = Recipe::new(g, seed);
-        if let Some(r) = &r {
-            self.prepare(r.needs());
-        }
-        let this = &*self;
+        let mut out = vec![[0u16; 4]; part.end.saturating_sub(part.start) as usize * w];
         rows(&mut out, w, |y, row| {
+            let y = part.start as usize + y;
             let mut put = |x: usize, c: [f32; 3]| {
-                if let (Some(o), Some(l)) = (row.get_mut(x), this.light.px.get(y * w + x)) {
+                if let Some(o) = row.get_mut(x) {
                     let [r, g, b] = c.map(|v| (v * 65535.0 + 0.5) as u16);
-                    *o = [r, g, b, (full(l[3]).min(1.0) * 65535.0 + 0.5) as u16];
+                    *o = [r, g, b, (full(self.light.px_at(x, y)[3]).min(1.0) * 65535.0 + 0.5) as u16];
                 }
             };
-            match &r {
-                Some(r) => this.row(r, y, &mut put),
-                None => (0..w).for_each(|x| put(x, tonemap::film(V3::from(this.light.at(x, y)), 1.0).map(fast::encode).into())),
+            match r {
+                Some(r) => self.row(r, y, &mut put),
+                None => (0..w).for_each(|x| put(x, tonemap::film(V3::from(self.light.at(x, y)), 1.0).map(fast::encode).into())),
             }
         });
         out
@@ -260,7 +277,7 @@ impl Darkroom {
         // From the middle of the picture to a corner is 1.
         let out = |v: usize, n: usize| (2.0 * v as f32 + 1.0 - n as f32) / ((w * w + h * h) as f32).sqrt();
         let v2 = out(y, h) * out(y, h);
-        let from = y * w;
+        let from = y.saturating_sub(self.light.first as usize) * w;
         let Some(line) = self.light.px.get(from..from + w) else { return };
         for (x, l) in line.iter().enumerate() {
             let mut c = [full(l[0]), full(l[1]), full(l[2])];

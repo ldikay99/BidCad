@@ -3,7 +3,7 @@
 
 use crate::Error;
 
-/// Largest image side and pixel count.
+/// Largest image side, and the most pixels that are held at once: larger pictures are made in parts.
 pub const MAX_SIDE: u32 = 16_384;
 pub const MAX_PIXELS: u64 = 1 << 26;
 /// Most samples per pixel the sums stay exact for.
@@ -107,11 +107,14 @@ impl TileSamples {
     }
 }
 
-/// The whole image being gathered.
+/// The image being gathered: all of it, or some rows at a time.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Film {
     pub width: u32,
+    /// Rows that are held, the first of them in the image, and all that the image has.
     pub height: u32,
+    pub(crate) first: u32,
+    pub(crate) whole: u32,
     pub(crate) sums: Vec<f64>,
     pub(crate) guides: Vec<f32>,
     /// Samples and guide samples of each pixel.
@@ -120,24 +123,104 @@ pub struct Film {
 
 impl Film {
     pub fn new(width: u32, height: u32) -> Result<Film, Error> {
-        if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE || u64::from(width) * u64::from(height) > MAX_PIXELS {
-            return Err(Error::Size { width, height });
+        Film::part(width, height, height)
+    }
+
+    /// The first `rows` rows of an image `whole` rows tall.
+    pub(crate) fn part(width: u32, whole: u32, rows: u32) -> Result<Film, Error> {
+        let height = rows.min(whole);
+        if width == 0 || height == 0 || width > MAX_SIDE || whole > MAX_SIDE || u64::from(width) * u64::from(height) > MAX_PIXELS {
+            return Err(Error::Size { width, height: whole });
         }
         let n = width as usize * height as usize;
-        Ok(Film { width, height, sums: vec![0.0; n * SUMS], guides: vec![0.0; n * GUIDES], counts: vec![[0; 2]; n] })
+        Ok(Film { width, height, first: 0, whole, sums: vec![0.0; n * SUMS], guides: vec![0.0; n * GUIDES], counts: vec![[0; 2]; n] })
+    }
+
+    /// Go on to the rows from `first` on, as many as there is room for: those held already stay, the others are empty.
+    pub(crate) fn advance(&mut self, first: u32) {
+        fn shift<T: Copy + Default>(v: &mut Vec<T>, by: usize, len: usize) {
+            let by = by.min(v.len());
+            v.copy_within(by.., 0);
+            let kept = v.len() - by;
+            v.truncate(len);
+            if let Some(empty) = v.get_mut(kept..) {
+                empty.fill(T::default());
+            }
+        }
+        let first = first.clamp(self.first, self.whole);
+        let w = self.width as usize;
+        let by = (first - self.first) as usize * w;
+        self.height = self.height.min(self.whole - first);
+        self.first = first;
+        let n = self.height as usize * w;
+        shift(&mut self.sums, by * SUMS, n * SUMS);
+        shift(&mut self.guides, by * GUIDES, n * GUIDES);
+        shift(&mut self.counts, by, n);
+    }
+
+    /// Nothing is held any more.
+    pub(crate) fn release(&mut self) {
+        (self.sums, self.guides, self.counts) = (Vec::new(), Vec::new(), Vec::new());
+    }
+
+    /// Add a tile of an image of another size, each pixel where it lies in this smaller one of the same shape.
+    pub(crate) fn add_small(&mut self, t: &TileSamples, width: u32, height: u32) {
+        let place = |v: u32, from: u32, to: u32| (u64::from(v) * u64::from(to) / u64::from(from.max(1))) as usize;
+        for i in 0..t.tile.pixels() {
+            let (x, y) = (t.tile.x + i as u32 % t.tile.width, t.tile.y + i as u32 / t.tile.width);
+            let to = self.at(place(x, width, self.width), place(y, height, self.whole));
+            let add = (self.sums.as_chunks_mut::<SUMS>().0.get_mut(to), t.sums.as_chunks::<SUMS>().0.get(i));
+            if let (Some(a), Some(b)) = add {
+                a.iter_mut().zip(b).for_each(|(a, b)| *a += *b);
+            }
+            let add = (self.guides.as_chunks_mut::<GUIDES>().0.get_mut(to), t.guides.as_chunks::<GUIDES>().0.get(i));
+            if let (Some(a), Some(b)) = add {
+                a.iter_mut().zip(b).for_each(|(a, b)| *a += *b);
+            }
+            if let Some(c) = self.counts.get_mut(to) {
+                *c = [c[0].saturating_add(t.samples), c[1].saturating_add(t.guided)];
+            }
+        }
+    }
+
+    /// This, with the pixels that have no samples yet from another one of the same shape.
+    pub(crate) fn over(&self, below: &Film) -> Film {
+        let mut out = self.clone();
+        if below.counts.is_empty() {
+            return out;
+        }
+        let (w, h) = (self.width as usize, self.height as usize);
+        let empty = self.counts.iter().enumerate().filter(|(_, c)| c[0] == 0);
+        for (i, _) in empty {
+            let from = i / w * below.height as usize / h * below.width as usize + i % w * below.width as usize / w;
+            fn copy<T: Copy>(to: &mut [T], from: &[T], i: usize, j: usize, n: usize) {
+                if let (Some(a), Some(b)) = (to.get_mut(i * n..(i + 1) * n), from.get(j * n..(j + 1) * n)) {
+                    a.copy_from_slice(b);
+                }
+            }
+            copy(&mut out.sums, &below.sums, i, from, SUMS);
+            copy(&mut out.guides, &below.guides, i, from, GUIDES);
+            copy(&mut out.counts, &below.counts, i, from, 1);
+        }
+        out
+    }
+
+    /// Where a pixel of the image is held.
+    pub(crate) fn at(&self, x: usize, y: usize) -> usize {
+        y.saturating_sub(self.first as usize) * self.width as usize + x
     }
 
     /// Add a rendered tile. Each (pixel, sample) must be added once.
     pub fn merge(&mut self, t: &TileSamples) -> Result<(), Error> {
         let (r, b) = (t.tile.x.checked_add(t.tile.width), t.tile.y.checked_add(t.tile.height));
-        let inside = r.is_some_and(|r| r <= self.width) && b.is_some_and(|b| b <= self.height);
+        let inside = r.is_some_and(|r| r <= self.width) && t.tile.y >= self.first && b.is_some_and(|b| b <= self.first + self.height);
         if !inside || t.sums.len() != t.tile.pixels() * SUMS || t.guides.len() != t.tile.pixels() * GUIDES {
             return Err(Error::Tile);
         }
         let w = t.tile.width as usize;
         for row in 0..t.tile.height as usize {
             let from = row * w;
-            let to = (t.tile.y as usize + row) * self.width as usize + t.tile.x as usize;
+            let to = self.at(t.tile.x as usize, t.tile.y as usize + row);
             fn add<T: Copy + std::ops::AddAssign>(into: &mut [T], from: &[T], at: (usize, usize), len: usize) {
                 if let (Some(a), Some(b)) = (into.get_mut(at.0..at.0 + len), from.get(at.1..at.1 + len)) {
                     a.iter_mut().zip(b).for_each(|(a, b)| *a += *b);
@@ -158,14 +241,14 @@ impl Film {
     /// white. The worst of small blocks counts, so that a noisy corner is not lost in a calm wall.
     pub(crate) fn noise(&self, t: &Tile) -> f32 {
         const BLOCK: usize = 8;
-        let (x0, y0, w) = (t.x as usize, t.y as usize, self.width as usize);
+        let (x0, y0) = (t.x as usize, t.y as usize);
         let mut worst = 0f64;
         for y in (0..t.height as usize).step_by(BLOCK) {
             for x in (0..t.width as usize).step_by(BLOCK) {
                 let (mut sum, mut count) = (0.0, 0.0);
                 for py in y0 + y..(y0 + y + BLOCK).min(y0 + t.height as usize) {
                     for px in x0 + x..(x0 + x + BLOCK).min(x0 + t.width as usize) {
-                        let i = py * w + px;
+                        let i = self.at(px, py);
                         let (Some(s), Some(c)) = (self.sums.get(i * SUMS..(i + 1) * SUMS), self.counts.get(i)) else { return f32::MAX };
                         if c[0] < 2 {
                             return f32::MAX;
@@ -184,14 +267,14 @@ impl Film {
         worst.sqrt() as f32
     }
 
-    /// Fewest samples any pixel has.
+    /// Fewest samples any pixel held has.
     pub fn samples(&self) -> u32 {
         self.counts.iter().map(|c| c[0]).min().unwrap_or(0)
     }
 
     /// Average linear colour of a pixel, before exposure (in units of [`crate::Renderer::level`]).
     pub fn mean(&self, x: u32, y: u32) -> [f64; 3] {
-        let i = y as usize * self.width as usize + x as usize;
+        let i = self.at(x as usize, y as usize);
         let n = self.counts.get(i).map_or(0, |c| c[0]).max(1);
         [0, 1, 2].map(|k| self.sums.get(i * SUMS + k).copied().unwrap_or(0.0) / f64::from(n))
     }

@@ -5,7 +5,7 @@
 use bidcad_scene::pattern::det::{exp, ln};
 
 use crate::math::V3;
-use crate::tonemap;
+use crate::tonemap::{self, Seen};
 
 // As in `bidcad_raytrace::balance`; those that are only applied are in `shaders/grade.wgsl`.
 const VIEW: f32 = 0.45;
@@ -40,23 +40,17 @@ pub struct Grading {
     pub level: f32,
 }
 
-struct Sample {
-    light: V3,
-    outside: f32,
-    surface: Option<V3>,
-}
-
 /// The rows `grade.wgsl` develops with, from what its `measure` found: every `step`-th pixel of
 /// a picture `width` pixels wide.
 pub fn grade(measured: &[f32], width: u32, step: u32, g: &Grading) -> Vec<f32> {
     let step = step.max(1);
     let across = width.div_ceil(step).max(1) as usize;
     let clean = |x: f32| if x.is_finite() { x.max(0.0) } else { 0.0 };
-    let pixels: Vec<Sample> = measured
+    let pixels: Vec<Seen> = measured
         .as_chunks::<8>()
         .0
         .iter()
-        .map(|&[r, gr, b, out, ar, ag, ab, is]| Sample {
+        .map(|&[r, gr, b, out, ar, ag, ab, is]| Seen {
             light: V3::from([r, gr, b].map(clean)),
             outside: clean(out).min(1.0),
             surface: (is > 0.5).then(|| V3::from([ar, ag, ab].map(clean))),
@@ -108,9 +102,7 @@ pub fn grade(measured: &[f32], width: u32, step: u32, g: &Grading) -> Vec<f32> {
                 p.light * near.lerp(far, *part) * (exp(-less) * g.level)
             })
             .collect();
-        let surfaces: Vec<Option<V3>> = pixels.iter().map(|p| p.surface).collect();
-        let outside: Vec<f32> = pixels.iter().map(|p| p.outside).collect();
-        let room = g.indoors.then(|| tonemap::for_a_room(&scene, &surfaces, &outside)).flatten();
+        let room = g.indoors.then(|| tonemap::for_a_room(&scene, &pixels)).flatten();
         room.unwrap_or_else(|| tonemap::automatic(&scene)) * g.level
     } * g.exposure;
 
@@ -142,7 +134,7 @@ fn gain(light: V3, share: f32) -> V3 {
 }
 
 /// The colour (brightness 1) of the light in the two parts of the picture.
-fn colors(pixels: &[Sample], part: &[f32]) -> (Option<V3>, Option<V3>) {
+fn colors(pixels: &[Seen], part: &[f32]) -> (Option<V3>, Option<V3>) {
     let mut sums = [(V3::ZERO, 0.0f32); 2];
     for (p, k) in pixels.iter().zip(part) {
         // Dark surfaces show reflections rather than the light on them.
@@ -172,7 +164,7 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(pixels: &[Sample], width: usize, count: impl Fn(&Sample) -> bool) -> Option<Grid> {
+    fn new(pixels: &[Seen], width: usize, count: impl Fn(&Seen) -> bool) -> Option<Grid> {
         let mut order: Vec<f32> = pixels.iter().filter(|p| p.light.lum() > 0.0 && count(p)).map(|p| ln(p.light.lum().max(1e-12))).collect();
         if order.is_empty() {
             return None;
@@ -296,17 +288,15 @@ mod tests {
             let g = Grading { white: 0.8, even: true, indoors: true, fixed: false, exposure: 1.5, level: 0.25 };
             let how = grade(&m, w as u32 * 4, 4, &g);
             // The same on the processor.
-            let mut light: Vec<V3> = m.chunks(8).map(|p| V3::from([p[0], p[1], p[2]])).collect();
-            let before = light.clone();
-            let surfaces: Vec<_> = m.chunks(8).map(|p| Some(V3::from([p[4], p[5], p[6]]))).collect();
-            let outside: Vec<f32> = m.chunks(8).map(|p| p[3]).collect();
-            balance::balance(&mut light, &surfaces, &outside, w, &balance::Settings { white: 0.8, even: true, indoors: true });
+            let of = |p: &[f32]| Seen { light: V3::from([p[0], p[1], p[2]]), surface: Some(V3::from([p[4], p[5], p[6]])), outside: p[3] };
+            let seen: Vec<Seen> = m.chunks(8).map(of).collect();
+            let (_, light) = balance::Balance::measure(&seen, w, 1, &balance::Settings { white: 0.8, even: true, indoors: true });
             let scene: Vec<V3> = light.iter().map(|c| *c * 0.25).collect();
-            let k = tonemap::for_a_room(&scene, &surfaces, &outside).unwrap() * 0.25 * 1.5;
+            let k = tonemap::for_a_room(&scene, &seen).unwrap() * 0.25 * 1.5;
             assert!((how[3] / k - 1.0).abs() < 1e-3, "{} {k}", how[3]);
             // A wall far from the window, in the middle of its brightness.
             let i = 30 * w + 5;
-            for ((a, b), gain) in <[f32; 3]>::from(before[i]).into_iter().zip(<[f32; 3]>::from(light[i])).zip(&how) {
+            for ((a, b), gain) in <[f32; 3]>::from(seen[i].light).into_iter().zip(<[f32; 3]>::from(light[i])).zip(&how) {
                 let a = a * gain;
                 assert!((a / b - 1.0).abs() < 0.02, "{a} {b}");
             }
