@@ -73,11 +73,12 @@ begin
 end
 $$;
 
--- Passing on, with the pen first as it has to be, or without.
+-- Passing on: the receiver first, then the pen as it has to be, or without it.
 create function stand_in.pass_on(d uuid, somebody uuid, pen_first boolean) returns text
   language plpgsql security definer set search_path = bidcad, pg_temp
 as $$
 begin
+  perform lock_people(array[somebody, (select holder_id from drawings where tenant_id = tenant() and id = d)]);
   if pen_first then perform close_pens(tenant(), null, d, interval '5 seconds'); end if;
   update drawings set holder_id = somebody where tenant_id = tenant() and id = d;
   return 'done';

@@ -44,8 +44,8 @@ create table payment_orders (
   period_start      timestamptz not null,
   period_end        timestamptz not null,
   payable_until     timestamptz not null,
-  state             text not null default 'open' check (state in ('open', 'paid', 'applied', 'failed', 'cancelled', 'disputed', 'given_back')),
-  provider_payment  text unique check (length(provider_payment) between 1 and 200),
+  state             text not null default 'open' check (state in ('open', 'paid', 'applied', 'failed', 'cancelled', 'expired', 'disputed', 'given_back')),
+  provider_payment  text check (length(provider_payment) between 1 and 200),
   -- Asked before paying, because the tax depends on it (docs/legal/README.md, N8). Either all of it or nothing.
   bill_name         text check (length(bill_name) between 1 and 200),
   bill_street       text check (length(bill_street) between 1 and 300),
@@ -61,16 +61,19 @@ create table payment_orders (
   created_at        timestamptz not null default now(),
   constraint address_is_whole check (num_nonnulls(bill_name, bill_street, bill_city, bill_state, bill_zip, bill_country) in (0, 6)),
   constraint total_is_the_sum check (num_nonnulls(tax_cents, total_cents) in (0, 2) and (total_cents is null or total_cents = net_cents + tax_cents)),
-  constraint not_more_back_than_paid check (given_back_cents = 0 or (state not in ('open', 'failed', 'cancelled') and given_back_cents <= coalesce(total_cents, 0))),
+  constraint not_more_back_than_paid check (given_back_cents = 0
+    or (state not in ('open', 'failed', 'cancelled', 'expired') and given_back_cents <= coalesce(total_cents, 0))),
+  constraint all_of_it_went_back check (state <> 'given_back' or (total_cents is not null and given_back_cents = total_cents)),
   constraint period_has_length check (period_end > period_start),
   constraint not_payable_past_its_period check (payable_until <= period_end),
-  constraint paid_by_a_payment check (state in ('open', 'failed', 'cancelled') or provider_payment is not null),
+  constraint paid_by_a_payment check (state in ('open', 'failed', 'cancelled', 'expired') or provider_payment is not null),
   -- A period is paid once: the first purchase and the renewals of a workspace never overlap. Seats bought in between do.
-  -- Whether an order that is disputed or given back frees its period is P15.11's to say; with this line it does.
+  -- An order that is disputed or given back holds none.
   constraint one_payment_per_period exclude using gist (tenant_id with =, tstzrange(period_start, period_end) with &&)
     where (purpose in ('first', 'renewal') and state in ('open', 'paid', 'applied')),
   unique (tenant_id, id)
 );
+create unique index one_order_per_payment on payment_orders (provider_payment) where provider_payment is not null;
 -- Two pages with a purchase show the same one.
 create unique index one_open_purchase on payment_orders (tenant_id) where purpose in ('first', 'seats') and state = 'open';
 create index payment_orders_open on payment_orders (created_at) where state in ('open', 'paid');
@@ -109,6 +112,7 @@ create table payment_reminders (
   mail_id      uuid references mail_outbox (id) on delete set null,
   sent_at      timestamptz,
   created_at   timestamptz not null default now(),
+  constraint sent_after_it_was_written check (sent_at >= created_at),
   primary key (tenant_id, period_end, kind, days_before)
 );
 create index payment_reminders_account on payment_reminders (account_id);
@@ -149,6 +153,8 @@ create table invites (
   -- A seat that goes takes nothing else of the invitation with it.
   foreign key (tenant_id, seat_id) references seats (tenant_id, id) on delete set null (seat_id)
 );
+-- The newest invitation to an address is the only one that counts.
+create unique index one_open_invite on invites (tenant_id, lower(mail)) where accepted_at is null and void_at is null;
 create index invites_tenant on invites (tenant_id, created_at desc);
 create index invites_seat on invites (tenant_id, seat_id);
 create index invites_mail on invites (lower(mail));

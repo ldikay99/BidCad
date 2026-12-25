@@ -225,12 +225,11 @@ stateDiagram-v2
 ```
 
 - Seats and period come **only** with *applied*, in one step, once.
-- What was given back stands in the order as an amount, because it can be a part.
+- *Given back* means all of the money. If only a part went back, the order stays *applied*, with that amount in it.
 - For each workspace at most one purchase is open at a time. A second page shows the same one.
 - An order is cancelled, or expires, only after the provider has closed its page to pay. If it was paid already, it is applied and not cancelled.
 - A payment for an **expired** order is checked with the provider. If nothing has taken its place, it is applied; otherwise all of it goes back.
 - Any other payment that finds its order not open, or its period paid, **changes nothing and goes back**, once. The same payment reported twice is no such case; nothing happens then.
-- *Expired* is decided and not in the database yet; P15.11 adds it.
 - A purchase can be paid for one hour. A renewal has no page and no hour: it is charged, or it fails.
 
 Decided in [ADR-0009 §7](../adr/0009-web-accounts-sessions-and-ai.md#7-subscriptions), [§8.2](../adr/0009-web-accounts-sessions-and-ai.md#82-nothing-happens-twice-r-88).

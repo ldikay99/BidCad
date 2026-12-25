@@ -47,6 +47,20 @@ pub const NOT_UNIQUE: &str = "23505";
 /// A value or a step that must not happen at all.
 pub const NEVER: &str = "23514";
 pub const DEADLOCK: &str = "40P01";
+/// `lock_people()` was forgotten, or called too late.
+pub const FORGOTTEN: &str = "55000";
+
+/// The call that comes before every change of people, seats and invitations.
+pub fn lock(people: &[&str]) -> String {
+    let people = people.iter().map(|p| format!("test.id('{p}')")).collect::<Vec<_>>().join(", ");
+    format!("select bidcad.lock_people(array[{people}]::uuid[])::text")
+}
+/// The call that comes before that when seats are put in.
+pub fn lock_order(order: &str) -> String {
+    format!("select bidcad.lock_order(test.id('{order}'))")
+}
+/// Says that everybody is locked, and lies: what a program could do that sets the note by itself.
+pub const PRETEND: &str = "select set_config('bidcad.locked', string_agg(bidcad.tenant() || '/' || id, ' '), true) from test.names";
 
 impl World {
     /// `None` without a database (see `testing`).
@@ -74,15 +88,30 @@ impl World {
 
     /// A transaction for content.
     pub async fn app(&self, who: Asks<'_>) -> Transaction<'static, Postgres> {
-        begin(&self.db.app, who).await
+        begin(&self.db.app, who, who.account.is_empty()).await
     }
-    /// A transaction for accounts, companies and payments.
+    /// A transaction for accounts, companies and payments. Without an account it says that nobody asks, as a job does.
     pub async fn auth(&self, who: Asks<'_>) -> Transaction<'static, Postgres> {
-        begin(&self.db.auth, who).await
+        begin(&self.db.auth, who, who.account.is_empty()).await
+    }
+    /// The same, but the server forgot to say who asks, and that nobody does.
+    pub async fn forgot(&self, tenant: &str) -> Transaction<'static, Postgres> {
+        begin(&self.db.auth, Asks { tenant, account: "", session: "" }, false).await
+    }
+    /// The same as `auth`, with every order and everybody locked. Who belongs to another workspace cannot do that, so they pretend.
+    pub async fn people(&self, who: Asks<'_>) -> Transaction<'static, Postgres> {
+        let mut tx = self.auth(who).await;
+        touch(&mut tx, "select bidcad.lock_order(id) from bidcad.payment_orders where tenant_id = bidcad.owned(); savepoint before_lock")
+            .await
+            .expect("orders");
+        if touch(&mut tx, "select bidcad.lock_people(array(select id from test.names))").await.is_err() {
+            touch(&mut tx, &format!("rollback to before_lock; {PRETEND}")).await.expect("pretend");
+        }
+        tx
     }
 }
 
-async fn begin(pool: &PgPool, who: Asks<'_>) -> Transaction<'static, Postgres> {
+async fn begin(pool: &PgPool, who: Asks<'_>, nobody: bool) -> Transaction<'static, Postgres> {
     let mut tx = pool.begin().await.expect("connection");
     let session = if who.session.is_empty() { String::new() } else { format!("session {}", who.session) };
     for (name, word) in [("bidcad.tenant", who.tenant), ("bidcad.account", who.account), ("bidcad.session", session.as_str())] {
@@ -90,16 +119,30 @@ async fn begin(pool: &PgPool, who: Asks<'_>) -> Transaction<'static, Postgres> {
             sqlx::query("select set_config($1, md5($2)::uuid::text, true)").bind(name).bind(word).execute(&mut *tx).await.expect("set_config");
         }
     }
+    if nobody {
+        touch(&mut tx, "select set_config('bidcad.nobody', 'on', true)").await.expect("set_config");
+    }
     tx
+}
+
+/// Statements with `;` between them: all but the last are run here.
+async fn all_but_the_last<'s>(db: &mut PgConnection, sql: &'s str) -> Result<&'s str, sqlx::Error> {
+    let Some((before, last)) = sql.rsplit_once(';') else { return Ok(sql) };
+    for one in before.split(';') {
+        sqlx::query(AssertSqlSafe(one.to_owned())).execute(&mut *db).await?;
+    }
+    Ok(last)
 }
 
 /// One column of text of every row.
 pub async fn words(db: &mut PgConnection, sql: &str) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar(AssertSqlSafe(sql.to_owned())).fetch_all(db).await
+    let last = all_but_the_last(db, sql).await?;
+    sqlx::query_scalar(AssertSqlSafe(last.to_owned())).fetch_all(db).await
 }
 /// How many rows it touched.
 pub async fn touch(db: &mut PgConnection, sql: &str) -> Result<u64, sqlx::Error> {
-    sqlx::query(AssertSqlSafe(sql.to_owned())).execute(db).await.map(|r| r.rows_affected())
+    let last = all_but_the_last(db, sql).await?;
+    sqlx::query(AssertSqlSafe(last.to_owned())).execute(db).await.map(|r| r.rows_affected())
 }
 
 /// Runs one check in a world of its own.
@@ -131,7 +174,8 @@ impl At {
     pub async fn once(mut tx: Transaction<'static, Postgres>, sql: String) -> Self {
         let pid = sqlx::query_scalar("select pg_backend_pid()").fetch_one(&mut *tx).await.expect("pid");
         let task = tokio::spawn(async move {
-            let rows = sqlx::query_scalar(AssertSqlSafe(sql)).fetch_all(&mut *tx).await?;
+            let last = all_but_the_last(&mut tx, &sql).await?.to_owned();
+            let rows = sqlx::query_scalar(AssertSqlSafe(last)).fetch_all(&mut *tx).await?;
             tx.commit().await?;
             Ok(rows)
         });
