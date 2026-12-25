@@ -557,6 +557,8 @@ Replaces "no accounts" in §5.7, phase 7 and phase 13. Values the owner can stil
 - P15.18 Help > Licenses: one plain list of the libraries that reach the customer, with licence and address, made from the lock files, and a check that fails when one is missing (R-74). — `compliance-auditor` + `frontend-engineer`
 - P15.19 ADR and setup of hosting: address, TLS, proxy, encrypted backups with a tested restore, monitoring, mail delivery. — `software-architect`
 - P15.20 Terms, privacy, export and deletion of an account, invoices. — `backend-engineer`
+- P15.21 Architecture documents in `docs/architecture/` with diagrams (R-89): overview and parts, hosting, data, processes step by step, states, roles and screens, security, operation, tests; one glossary; a check that every diagram is readable by GitHub. — `software-architect` with `backend-engineer`, `frontend-engineer`, `devops-engineer`, `test-engineer`, `security-auditor`, `docs-writer`
+- P15.22 Nothing happens twice (R-88): one key per action of a person, repeated requests answer the same, payment events once, a daily comparison with the payment provider, tests with double clicks and repeated, late and swapped events. — `backend-engineer`
 
 ### Phase 14 — BidCad as a program to sell (added 2026-12-22, owner request; executable and installer DROPPED by the owner 2026-12-24, R-62)
 Goal: one executable the customer opens; it shows BidCad in the browser from localhost and lets an AI drive it over MCP, without the project and without readable code. One payment. Nothing that runs on a customer's computer is impossible to copy: the aim is that copying costs more than buying.

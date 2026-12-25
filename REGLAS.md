@@ -139,6 +139,9 @@
 - **R-84** · 2026-12-24 · **An account may create and open as many drawings as the person wants**; what is limited is the place where the account is used, never the number of drawings.
 - **R-85** · 2026-12-24 · **When a person leaves a company, their drawings can be given to another person in the same step in which the place changes hands.**
 - **R-86** · 2026-12-24 · **Security details are decided by the orchestrator as the expert**; the owner is asked only about the business, in plain words.
+- **R-87** · 2026-12-24 · **No rate limit on MCP**: AIs work very fast and limiting them would kill the product. Rate limits belong in other places (logging in, recovering a password, signing up). (original: "aquí meter rate limit en mcp no tiene sentido, en absoluto")
+- **R-88** · 2026-12-24 · **Nothing happens twice**: a double click, a repeated request or a repeated event never charges twice, never fails to charge, never creates or deletes anything twice.
+- **R-89** · 2026-12-24 · **The architecture is documented in `docs/` the way a whole software company would do it**: complete architecture, complete flow diagram, process diagrams and the rest that each trade needs, not only the architect's view.
 
 ## Derived operating rules (from the above, binding)
 
