@@ -63,6 +63,7 @@ create table payment_orders (
   constraint total_is_the_sum check (num_nonnulls(tax_cents, total_cents) in (0, 2) and (total_cents is null or total_cents = net_cents + tax_cents)),
   constraint not_more_back_than_paid check (given_back_cents = 0
     or (state not in ('open', 'failed', 'cancelled', 'expired') and given_back_cents <= coalesce(total_cents, 0))),
+  constraint all_of_it_went_back check (state <> 'given_back' or (total_cents is not null and given_back_cents = total_cents)),
   constraint period_has_length check (period_end > period_start),
   constraint not_payable_past_its_period check (payable_until <= period_end),
   constraint paid_by_a_payment check (state in ('open', 'failed', 'cancelled', 'expired') or provider_payment is not null),

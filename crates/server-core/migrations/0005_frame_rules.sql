@@ -9,10 +9,10 @@ grant update (created_at) on memberships, subscriptions, seats to bidcad_rules;
 grant select (id, account_id, ended_at), update (ended_at, end_reason) on sessions to bidcad_rules;
 grant select (active_session), update (active_session) on ai_connections to bidcad_rules;
 grant select (session_id, used_at, expires_at), update (expires_at) on oauth_requests to bidcad_rules;
-grant select (id, mail, mail_confirmed_at) on accounts to bidcad_rules;
+grant select (id, mail, mail_confirmed_at), update (created_at) on accounts to bidcad_rules;
 grant select (hash, tenant_id, seat_id, mail, role, invited_by, expires_at, accepted_at, void_at, created_at), update (accepted_at, void_at)
   on invites to bidcad_rules;
-grant select (id, tenant_id, state, seats), update (created_at) on payment_orders to bidcad_rules;
+grant select (id, tenant_id, purpose, state, seats, period_start, period_end), update (created_at) on payment_orders to bidcad_rules;
 grant select, insert, update, delete
   on drawings, drawing_leases, drawing_ops, drawing_history, drawing_versions, version_files, uploads, blobs, storage_growth
   to bidcad_rules;
@@ -152,7 +152,9 @@ declare
   mine boolean;
   everything boolean;
 begin
-  -- The right is asked when nobody can take it away any more.
+  -- The right is asked when nobody can take it away any more, in the order of all locks, as `take_pen` does it.
+  perform 1 from subscriptions where tenant_id = tenant() for share;
+  perform 1 from sessions where id = session() and account_id = account() and ended_at is null for share;
   perform 1 from memberships where tenant_id = tenant() and account_id = account() and ended_at is null for share;
   perform 1 from seats where tenant_id = tenant() and account_id = account() for share;
   mine := may('edit', 'holder');
@@ -172,6 +174,8 @@ $$;
 
 -- The one way in which a session ends (§2.3): session, AI, pen and uploads in one step. A session that has ended
 -- already is left alone, with one exception: a reason of safety also takes back the seconds an earlier end had left.
+-- Together with a change of people or seats it comes after lock_people() (0007), which locks the session before the
+-- membership. The other way round it stands against that person's own work, so it is refused.
 create function end_session(of_session uuid, reason text,
                             out ended boolean, out append_until timestamptz, out upload_until timestamptz)
   language plpgsql security definer set search_path = bidcad, pg_temp
@@ -179,7 +183,12 @@ as $$
 declare
   safety constant boolean := reason in ('recovered', 'not_me', 'two_copies', 'by_us');
   held record;
+  locked constant text := coalesce(current_setting('bidcad.locked', true), '');
 begin
+  if locked <> '' and exists (select 1 from sessions where id = of_session and position('/' || account_id in locked) = 0) then
+    raise exception 'lock_people() was called without the person of this session' using errcode = '55000';
+  end if;
+  perform set_config('bidcad.ended', 'on', true);
   update sessions set ended_at = now(), end_reason = reason where id = of_session and ended_at is null;
   ended := found;
   if not ended and not coalesce(safety, false) then
