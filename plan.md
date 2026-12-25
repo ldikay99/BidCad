@@ -555,6 +555,7 @@ Replaces "no accounts" in §5.7, phase 7 and phase 13. Values the owner can stil
 - P15.13 Load: hundreds of simulated people with an AI; heavy work stays on the customer's computer; Times Square as the heavy file. — `performance-engineer`
 - P15.14 Formats: DWG on the web first (P7.5), then DGN, DWF and IFC; Revit and SketchUp files researched, no promise. — `file-formats-engineer`
 - P15.14b Objects of other programs (survey points, pipes, architectural walls and the like) are drawn from the picture stored with them in DWG and DXF: seen, printed, snapped to, kept unchanged, and said to be of another program. In one real site map they are 19,669 of 44,461 objects. — `file-formats-engineer`
+- P15.14c Sheets and views of files of other programs: the paper starts where the file says (margins, plot origin), on the screen and in print, so that the drawing is not 3 to 20 mm off; a file opens on the view it was saved with, and stray objects far away do not make it open as an empty screen. After P15.14a. — `file-formats-engineer`
 - P15.15 README as a product page and the manual in `docs/`, kept up to date with every delivery (R-65). — `docs-writer`
 - P15.16 Complete security review before opening to the public, by us and by somebody from outside (ADR-0009 §9.4). — `security-auditor`
 - P15.17 Later: one-time codes and authenticator apps (R-67). — `backend-engineer`
