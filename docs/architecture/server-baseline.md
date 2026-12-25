@@ -21,3 +21,11 @@ Read-only look at the company's server. It is shared with the company's other pr
 3. **Disk is what runs out first, not processor or memory.** How much a person needs is not measured yet; see [resources.md](resources.md) for how the history is kept small and where old files go.
 4. **BidCad gets a fixed share** (memory, processor, connections) so that it cannot take down the other products, nor they BidCad.
 5. **One machine for everything is a risk:** when it stops, all customers stop.
+
+## What hosting needs to know (looked up the same evening, for ADR-0011 §12)
+
+- cgroup v2 with the systemd driver, so fixed shares can be enforced as ADR-0011 §3 has it. Time is synchronised, security updates run by themselves.
+- The reverse proxy is at version 3.5.6 of 2025-11-07. **It may use 128 MB of memory and uses 95 already:** it needs more before BidCad's connections come on top.
+- Mail can leave the machine (ports 25, 465 and 587 are open). An IPv6 address is there.
+- No container is privileged, one holds the socket of Docker, and every log has a limit.
+- The disk shows no waiting; the processor waits about 4 % of the time.

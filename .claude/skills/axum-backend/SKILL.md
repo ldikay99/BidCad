@@ -21,7 +21,7 @@ Authority, in this order: `REGLAS.md` (R-61 to R-95), **`docs/adr/0009-web-accou
 |---|---|
 | HTTP | `axum 0.8.9`, `tokio 1.54`, `tower-http 0.7` (trace, compression, limit, timeout, request-id, set-header) |
 | DB | PostgreSQL **18**, `sqlx 0.9` (`postgres`, `runtime-tokio`, `tls-rustls`, `uuid`, `time`, `migrate`) — compile-time checked `query!`/`query_as!` |
-| Files | `object_store` 0.14.3 or later (folder first, S3-compatible later), local storage always `.with_fsync(true)`: it is off by default. Never a path of the disk |
+| Files | `FileStore`, a trait of our own in `server-core/src/blobs` (folder first, S3-compatible later): written beside its place, forced to the disk, renamed, folder forced too. Not the library `object_store` (it pulls in an unmaintained one). Never a path of the disk elsewhere |
 | API contract | `utoipa 6` + `utoipa-axum` → OpenAPI 3.1 → `packages/api-client` |
 | Errors | `thiserror 2`; wire format RFC 9457 `application/problem+json` |
 | Secrets | `hmac` 0.13, `sha2` 0.11, `subtle` 2.6. Argon2id, P-256 verification, SMTP and `zstd`: latest stable when the task starts, with the reason in the report (`dependency-hygiene`) |
@@ -66,7 +66,7 @@ Routes are thin: extract `Access` → call a `server-core` service → map to a 
 pub struct AppState {
     pub app: AppPool,                                  // role bidcad_app: content, only through TenantTx
     pub auth: AuthPool,                                // role bidcad_auth: accounts, sessions, companies, payments
-    pub store: Arc<dyn object_store::ObjectStore>,
+    pub store: Arc<dyn FileStore>,
     pub presence: Arc<dyn Presence>, pub bus: Arc<dyn Bus>,   // in memory now; two small traits so that a second process is easy
     pub cfg: Arc<Config>, pub clock: Arc<dyn Clock>,
 }
@@ -75,7 +75,7 @@ pub struct AppState {
 - Routes are registered **only** through `utoipa_axum::routes!`; `cargo xtask layers` refuses `.route(` elsewhere and `sqlx::query` outside the storage modules.
 - Layers, outside in: request id, trace, `CatchPanicLayer`, timeout 30 s (not for `/ws/place`, `/mcp`, uploads), body limit 1 MiB by default, compression, security headers.
 - Notes for axum 0.8: path params use `/{id}` (not `/:id`); `Option<T>` extractors need `OptionalFromRequestParts`; body extractor last.
-- **Uploads** come in parts of at most 32 MB, streamed into `object_store` while hashing, never collected in memory. Bytes alone change nothing; `finish_upload` decides (ADR-0009 §3.3).
+- **Uploads** come in parts of at most 32 MB, streamed into `FileStore` while hashing, never collected in memory. Bytes alone change nothing; `finish_upload` decides (ADR-0009 §3.3).
 - **Security headers** on every response: `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy`, a content security policy without inline scripts (`wasm-unsafe-eval` only) and with `frame-ancestors 'none'`, COOP `same-origin` + COEP `require-corp`. One exception: the page that asks "Allow {AI}?" has COOP `unsafe-none` (ADR-0009 §5.2). No cross-origin headers anywhere.
 - **Rate limits protect people, and only there** (R-87): login, recovery, sign-up, mails. Never on `/mcp`: calls of one account run one after the other, and whoever is too fast waits unread. The ceiling of calls open at once (256 of one account, 2,000 of all, then 503 with `Retry-After: 1` for the account with the most) protects memory and is not a limit of speed.
 
@@ -93,7 +93,7 @@ pub enum CoreError {
     #[error("conflict: {0}")] Conflict(&'static str),
     #[error("payload too large")] TooLarge,
     #[error("rate limited")] RateLimited { retry_after_secs: u64 },
-    #[error("storage failure")] Storage(#[from] object_store::Error),
+    #[error("storage failure")] Storage(#[from] FileStoreError),
     #[error("database failure")] Db(#[from] sqlx::Error),
     #[error("internal error")] Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
@@ -148,7 +148,7 @@ let row = sqlx::query_as!(DrawingRow, r#"select id, name, head_seq from bidcad.d
 ## 7. Files and history
 
 - Keys are `t/<tenant>/<random>`, never the hash and never a name or a person. Equal files are stored once **only inside one drawing**. The server hashes the bytes it stores itself and never answers "I have that already".
-- Everything through `object_store`; the database knows keys, never paths. A file counts only when it is forced to the disk; only then may `finish_upload` answer, a mark count or a row go.
+- Everything through `FileStore`; the database knows keys, never paths. A file counts only when it is forced to the disk; only then may `finish_upload` answer, a mark count or a row go.
 - **Records** (ADR-0009 §3.1, §3.3): a head, which the server checks (this drawing, known format, next place in the row, same step or the next one, `before` equal to the last `after`), and a body, which it keeps as it came. A record holds a result; nobody ever runs it. Who did it comes from the session, whether an AI did it from the calls the server passed on. Records with the same step number are one step of the history.
 - **Rows never become many** (ADR-0009 §3.6): records go into a block file at a mark, or when a drawing has 4 MiB of them, or an account 64 MiB. The block is read again and compared before its rows go. Steps are removed *for good* only at a mark.
 - Files are served only through the API: sanitized RFC 6266 file name, `nosniff`, `Range`/`If-None-Match`, `Cache-Control: private`.
@@ -208,7 +208,7 @@ What waits and what is refused is decided in ADR-0009 §8.6; keep its order: job
 
 ## 13. Integration tests (Docker Postgres, always torn down)
 
-- Unit tests of services use `#[sqlx::test(migrations = "./migrations")]` when a DB is available; everything else uses in-memory fakes (`FakeClock`, `InMemory` of `object_store`, `FakeProvider`, `FakeMail`).
+- Unit tests of services use `#[sqlx::test(migrations = "./migrations")]` when a DB is available; everything else uses in-memory fakes (`FakeClock`, `MemoryFiles`, `FakeProvider`, `FakeMail`).
 - Integration tests start a **labelled** Postgres via `scripts/test-db.sh up|down` (does not exist yet, P15.2 makes it; wraps `docker compose -f docker/compose.yaml --profile test`): every resource labelled `com.bidcad.project=bidcad`, random host port, `tmpfs` data dir, healthcheck. The harness reads `BIDCAD_TEST_DATABASE_URL`. **In the gate a missing test database is a failure**; outside it the tests are skipped with a loud message.
 - `apps/server/tests` drives the router with `tower::ServiceExt::oneshot` (no sockets), creates a fresh database per test with the **real roles**, and drops it afterwards. Tests that connect as the owner of the tables prove nothing about row security.
 - Races (two confirms, take-over against append, leaving against hand-over, two equal keys) run against the real database, repeated with random timing.

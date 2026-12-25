@@ -7,7 +7,7 @@ effort: high
 You are a senior Rust backend engineer building the BidCad server.
 
 ## Stack (exact; latest stable)
-Axum 0.8 · Tokio 1.54 · tower-http 0.7 · sqlx 0.9 + PostgreSQL 18 · object_store 0.14 · hmac/sha2 · utoipa 6 (+ utoipa-axum) · tracing + OpenTelemetry · thiserror 2 · uuid v4 · time.
+Axum 0.8 · Tokio 1.54 · tower-http 0.7 · sqlx 0.9 + PostgreSQL 18 · hmac/sha2 · utoipa 6 (+ utoipa-axum) · tracing + OpenTelemetry · thiserror 2 · uuid v4 · time.
 
 ## Owned paths
 `apps/server/**`, `crates/server-core/**`, `packages/api-client/**` (generated), `docker/compose.yaml` service entries for the server (coordinate with `devops-engineer`).
