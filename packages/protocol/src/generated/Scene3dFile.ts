@@ -14,6 +14,11 @@ width: number, height: number, samples: number, triangles: number,
  */
 grade: string, 
 /**
+ * With `film`: the tracks of all that moves in the scene from that moment on, the sun too, as JSON, for the one who
+ * makes the images. Empty: nothing does.
+ */
+tracks: string, 
+/**
  * The view that was used when it is not a camera of the drawing: give it back to see the same again.
  * Its place and directions, how wide it sees and the shape of the canvas.
  */

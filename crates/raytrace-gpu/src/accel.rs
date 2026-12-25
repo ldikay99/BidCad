@@ -4,14 +4,14 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use bidcad_geom::Vec3;
+use bidcad_geom::{Mat4, Vec3};
 use bidcad_scene::edges::{self, Corner};
 use bidcad_scene::layer::NO_EDGE;
 use bidcad_scene::{Scene, SceneMesh, coplanar};
 
 use crate::material::Mat;
 use crate::math::{V3, Xf, placement, v3};
-use crate::tree::{Aabb, COPY, LEAF, MOST_WAITING, NONE as NOTHING, Tree};
+use crate::tree::{Aabb, COPY, LEAF, MOST_WAITING, NONE as NOTHING, Node, Tree, pack};
 use crate::windows::MAX_GLASS;
 
 /// Light goes through this triangle, wholly or in part.
@@ -95,11 +95,89 @@ pub struct Copied {
     pub parts: Vec<u32>,
     /// Its first row, counted from the first of the triangles, which have three rows each.
     pub at: u32,
+    /// The box of its form in the coordinates of the mesh, and what a ray that enters it costs.
+    form: Aabb,
+    cost: u32,
+    /// Only what is lower than this shows, relative to the origin; [`WHOLE`]: all of it.
+    pub top: f32,
+    /// It is nowhere for now.
+    gone: bool,
+}
+
+/// Higher than anything.
+const WHOLE: f32 = 1e30;
+
+/// Where an object is that may be moved, by its node in the scene: nowhere without a place, and what is over `top`
+/// metres (infinite: nothing) is left out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub node: u32,
+    pub at: Option<Mat4>,
+    pub top: f64,
 }
 
 impl Copied {
     /// Rows before those of its parts, of which there is one each.
-    pub const ROWS: usize = 7;
+    pub const ROWS: usize = 8;
+
+    /// Put it somewhere else; it is nowhere when it cannot be there.
+    fn put(&mut self, s: &Spot, origin: Vec3) {
+        let place = s.at.as_ref().and_then(|m| placement(m, origin));
+        self.gone = place.is_none();
+        let Some((to_world, to_local)) = place else { return };
+        let larger = larger(&to_world);
+        (self.to_world, self.to_local, self.larger) = (to_world, to_local, larger);
+        self.top = if s.top.is_nan() || s.top - origin.z > f64::from(WHOLE) { WHOLE } else { (s.top - origin.z).max(-1e9) as f32 };
+    }
+
+    /// Around it in the scene; `None` when that is too far away.
+    fn bounds(&self) -> Option<Aabb> {
+        let mut b = Aabb::EMPTY;
+        corners(&self.form).into_iter().for_each(|p| b.add(self.to_world.point(p)));
+        // Rounding of the corners must not cut the box short.
+        let grow = V3::splat(2e-6) + b.lo.map(f32::abs).max(b.hi.map(f32::abs)) * 1e-6;
+        let hi = v3(b.hi.x, b.hi.y, b.hi.z.min(self.top));
+        (near(b.lo) && near(hi) && hi.z >= b.lo.z).then(|| Aabb { lo: b.lo - grow, hi: hi + grow })
+    }
+
+    /// The part of a ray that is under [`Copied::top`].
+    fn under(&self, o: V3, d: V3, tmax: f32) -> (f32, f32) {
+        let far = self.top - o.z;
+        if d.z < 0.0 && far < 0.0 {
+            (far / d.z, tmax)
+        } else if d.z > 0.0 {
+            (0.0, tmax.min(far / d.z))
+        } else {
+            (0.0, if far < 0.0 { 0.0 } else { tmax })
+        }
+    }
+}
+
+fn corners(b: &Aabb) -> [V3; 8] {
+    let pick = |i: usize, bit: usize, lo: f32, hi: f32| if i >> bit & 1 == 0 { lo } else { hi };
+    std::array::from_fn(|i| v3(pick(i, 0, b.lo.x, b.hi.x), pick(i, 1, b.lo.y, b.hi.y), pick(i, 2, b.lo.z, b.hi.z)))
+}
+
+/// How much larger something is placed; negative when it is mirrored.
+fn larger(to_world: &Xf) -> f32 {
+    let [x, y, z] = to_world.r;
+    let size = ((x.len2() + y.len2() + z.len2()) * (1.0 / 3.0)).sqrt();
+    if x.dot(y.cross(z)) < 0.0 { -size } else { size }
+}
+
+/// Objects that are moved while the scene is on the card. The tree has them in a small tree of their own beside
+/// that of all others: first the node over both, then the room for theirs, then the others.
+#[derive(Default)]
+pub struct Loose {
+    /// The node of the scene and the copy of each, in the order of the scene. They are nowhere until they are put
+    /// somewhere: what is looked for once has to be true wherever they are.
+    pub list: Vec<(u32, usize)>,
+    /// Nodes kept free for the one over all and for their tree.
+    pub room: usize,
+    /// Around all others.
+    fixed: Option<Aabb>,
+    /// Most nodes that may wait in their tree.
+    waiting: u32,
 }
 
 #[derive(Default)]
@@ -115,6 +193,7 @@ pub struct Accel {
     pub objects: Vec<Object>,
     /// Signed distances of the corners of triangles to outer edges, metres.
     pub edges: Vec<[Corner; 3]>,
+    pub loose: Loose,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -203,8 +282,9 @@ fn forms(scene: &Scene, mats: &[Mat], wears: &impl Fn(u32) -> bool) -> Vec<Optio
 }
 
 impl Accel {
-    /// `most`: triangles there is room for; `None` when the scene has more.
-    pub fn build(scene: &Scene, mats: &[Mat], origin: Vec3, most: usize) -> Option<Accel> {
+    /// `most`: triangles there is room for; `None` when the scene has more. `loose`: nodes that will be moved
+    /// ([`Accel::put`]), in order; those that cannot be are left out of [`Accel::loose`].
+    pub fn build(scene: &Scene, mats: &[Mat], origin: Vec3, most: usize, loose: &[u32]) -> Option<Accel> {
         let mut of_mesh: Vec<Option<Vec<Tri>>> = scene.meshes.iter().map(|_| None).collect();
         let mut a = Accel::default();
         let mut worn: Vec<Option<Vec<[Corner; 3]>>> = scene.meshes.iter().map(|_| None).collect();
@@ -215,18 +295,20 @@ impl Accel {
         // Of each form: its place in the list, or that it is none to be stored once.
         let mut made: HashMap<u32, Option<usize>> = HashMap::new();
         let mut forms: Vec<Form> = Vec::new();
-        // The box of each copy with what it costs to enter it, and its form.
-        let (mut boxes, mut form_of) = (Vec::new(), Vec::new());
+        // The form of each copy.
+        let mut form_of = Vec::new();
         // Triangles and rows taken so far.
         let (mut stored, mut rows) = (0usize, 0usize);
         // Of faces in one plane the same one wins as everywhere.
         let moved = coplanar::settled(scene);
         let mut moved = moved.iter().peekable();
         for (i, n) in (0u32..).zip(&scene.nodes) {
-            let m = moved.next_if(|m| m.0 == i).map_or(&n.transform, |m| &m.1);
+            let apart = loose.binary_search(&i).is_ok();
+            let m = moved.next_if(|m| m.0 == i).filter(|_| !apart).map_or(&n.transform, |m| &m.1);
             let Some((to_world, to_local)) = placement(m, origin) else { continue };
             let (Some(mesh), Some(slot)) = (scene.meshes.get(n.mesh as usize), of_mesh.get_mut(n.mesh as usize)) else { continue };
-            let form = models.get(n.mesh as usize).copied().flatten().and_then(|k| {
+            let model = models.get(n.mesh as usize).copied().flatten().or_else(|| apart.then_some(n.mesh));
+            let form = model.and_then(|k| {
                 *made.entry(k).or_insert_with(|| {
                     let form = Form::new(scene.meshes.get(k as usize)?, mats, any_wears.then_some(&wears), &mut a.edges);
                     let fits = form.tree.waiting <= FORM_WAITING && !form.tris.is_empty();
@@ -238,8 +320,8 @@ impl Accel {
                 })
             });
             // Of an object that is placed larger, by its size.
-            let larger = ((to_world.r[0].len2() + to_world.r[1].len2() + to_world.r[2].len2()) * (1.0 / 3.0)).sqrt();
-            let mirrored = to_world.r[0].dot(to_world.r[1].cross(to_world.r[2])) < 0.0;
+            let larger = larger(&to_world);
+            let mirrored = larger < 0.0;
             let mut object = Object { to_world: Some(to_world), ..Object::default() };
             let bounds = |tris: &[Tri]| {
                 let mut b = Aabb::EMPTY;
@@ -247,25 +329,34 @@ impl Accel {
                 Some(b).filter(|b| !tris.is_empty() && near(b.lo) && near(b.hi))
             };
             if let Some((at, form)) = form.and_then(|k| Some((k, forms.get(k)?))) {
-                let Some(b) = bounds(&form.tris) else { continue };
+                if bounds(&form.tris).is_none() {
+                    continue;
+                }
                 let parts = materials_of(mesh, mats);
-                for t in &form.special {
+                // What is moved shines for whoever sees it: a lamp would stay behind.
+                for t in form.special.iter().filter(|t| !(apart && t.mat & EMISSIVE != 0)) {
                     let own = parts.get((t.mat & MATERIAL) as usize).copied().unwrap_or(0);
                     object.special(t.mat, own, t.corners().map(|p| to_world.point(p)));
                 }
                 rows += Copied::ROWS + parts.len();
-                // Rounding of the corners must not cut the box short.
-                let grow = V3::splat(2e-6) + b.lo.map(f32::abs).max(b.hi.map(f32::abs)) * 1e-6;
-                boxes.push((Aabb { lo: b.lo - grow, hi: b.hi + grow }, 4 + 2 * (form.tris.len() as u32).max(1).ilog2()));
+                let mut around = Aabb::EMPTY;
+                form.tris.iter().flat_map(Tri::corners).for_each(|p| around.add(p));
                 form_of.push(at);
+                if apart {
+                    a.loose.list.push((i, a.copies.len()));
+                }
                 a.copies.push(Copied {
                     to_world,
                     to_local,
                     root: 0,
                     object: a.objects.len() as u32,
-                    larger: if mirrored { -larger } else { larger },
+                    larger,
                     parts,
                     at: 0,
+                    form: around,
+                    cost: 4 + 2 * (form.tris.len() as u32).max(1).ilog2(),
+                    top: WHOLE,
+                    gone: apart,
                 });
                 a.objects.push(object);
                 if stored + rows / 3 + a.copies.len() > most {
@@ -296,7 +387,7 @@ impl Accel {
                 let own = edges.get(t.id as usize).filter(|e| **e != edges::NONE && a.edges.len() < MAX_EDGED);
                 if let Some(e) = own {
                     skin.edge = a.edges.len() as u32;
-                    let [p, q, r] = e.map(|c| c.map(|d| if d == NO_EDGE { d } else { d * larger }));
+                    let [p, q, r] = e.map(|c| c.map(|d| if d == NO_EDGE { d } else { d * larger.abs() }));
                     a.edges.push(if mirrored { [p, r, q] } else { [p, q, r] });
                 }
                 object.special(t.mat, t.mat & MATERIAL, [v0, v0 + e1, v0 + e2]);
@@ -312,15 +403,19 @@ impl Accel {
             }
             a.objects.push(object);
         }
-        a.join(forms, &boxes, &form_of).then_some(a)
+        a.join(forms, &form_of).then_some(a)
     }
 
     /// Make the tree of the scene, and put the forms behind it. `false`: it is deeper than a card can walk.
-    fn join(&mut self, forms: Vec<Form>, copies: &[(Aabb, u32)], form_of: &[usize]) -> bool {
+    fn join(&mut self, forms: Vec<Form>, form_of: &[usize]) -> bool {
         let boxes: Vec<Aabb> = self.tris.iter().map(Tri::bounds).collect();
-        // One more waits while a ray is in a form: the way back.
-        let inside = forms.iter().map(|f| f.tree.waiting + 1).max().unwrap_or(0);
-        self.tree = Tree::of(&boxes, copies, MOST_WAITING - inside);
+        // Those that stay. Boxes of copies are finite: they were looked at before.
+        let stays: Vec<usize> = (0..self.copies.len()).filter(|c| self.loose.list.binary_search_by_key(c, |l| l.1).is_err()).collect();
+        let own: Vec<(Aabb, u32)> =
+            stays.iter().filter_map(|c| self.copies.get(*c)).map(|c| (c.bounds().unwrap_or(Aabb { lo: V3::ZERO, hi: V3::ZERO }), c.cost)).collect();
+        // One more waits while a ray is in a form: the way back. And one beside the tree of what is moved.
+        let inside = forms.iter().map(|f| f.tree.waiting + 1).max().unwrap_or(0) + u32::from(!self.loose.list.is_empty());
+        self.tree = Tree::of(&boxes, &own, MOST_WAITING - inside);
         if self.tree.waiting + inside > MOST_WAITING {
             return false;
         }
@@ -352,29 +447,98 @@ impl Accel {
             return true;
         }
         for child in self.tree.nodes.iter_mut().take(top).flat_map(|n| n.iter_mut().skip(12)).filter(|c| **c != NOTHING && **c & LEAF != 0) {
-            let copy = self.tree.order.get((*child & !COPY) as usize).and_then(|i| self.copies.get((*i as usize).checked_sub(boxes.len())?));
+            let copy =
+                self.tree.order.get((*child & !COPY) as usize).and_then(|i| self.copies.get(*stays.get((*i as usize).checked_sub(boxes.len())?)?));
             if let Some(c) = copy {
                 *child = COPY | c.at;
             }
         }
+        self.make_room(MOST_WAITING - inside);
         true
+    }
+
+    /// Leave room before all nodes for the tree of what is moved, and make it.
+    fn make_room(&mut self, waiting: u32) {
+        let n = self.loose.list.len();
+        if n == 0 {
+            return;
+        }
+        // A tree of `n` leaves has fewer nodes than leaves, but always one.
+        let room = n + 1;
+        let shift = room as u32;
+        for child in self.tree.nodes.iter_mut().flat_map(|n| n.iter_mut().skip(12)).filter(|c| **c & LEAF == 0) {
+            *child += shift;
+        }
+        self.copies.iter_mut().for_each(|c| c.root += shift);
+        self.loose.fixed = self.tree.bounds();
+        self.loose.room = room;
+        self.loose.waiting = waiting;
+        self.tree.nodes.splice(0..0, std::iter::repeat_n(pack(&[]), room));
+        self.hang();
+    }
+
+    /// The tree of what is moved, and the node over it and all others.
+    fn hang(&mut self) {
+        let (mut boxes, mut rows) = (Vec::new(), Vec::new());
+        for c in self.loose.list.iter().filter_map(|l| self.copies.get(l.1)) {
+            if let Some(b) = c.bounds().filter(|_| !c.gone) {
+                boxes.push((b, c.cost));
+                rows.push(c.at);
+            }
+        }
+        let own = Tree::of(&[], &boxes, self.loose.waiting);
+        let mut kids: Vec<(Aabb, u32)> = self.loose.fixed.map(|b| (b, self.loose.room as u32)).into_iter().collect();
+        kids.extend(own.bounds().map(|b| (b, 1)));
+        let made = own.nodes.into_iter().map(|mut n: Node| {
+            for child in n.iter_mut().skip(12).filter(|c| **c != NOTHING) {
+                *child = if *child & LEAF == 0 {
+                    *child + 1
+                } else {
+                    let i = own.order.get((*child & !COPY) as usize).and_then(|i| rows.get(*i as usize));
+                    i.map_or(NOTHING, |at| COPY | at)
+                };
+            }
+            n
+        });
+        for (to, n) in self.tree.nodes.iter_mut().take(self.loose.room).zip(std::iter::once(pack(&kids)).chain(made)) {
+            *to = n;
+        }
+    }
+
+    /// Put objects that may be moved somewhere else. The first [`Loose::room`] nodes and the rows of the copies
+    /// from one to another, that are told, are others then.
+    pub fn put(&mut self, spots: &[Spot], origin: Vec3) -> Option<(usize, usize)> {
+        let mut changed: Option<(usize, usize)> = None;
+        for s in spots {
+            let copy = self.loose.list.binary_search_by_key(&s.node, |l| l.0).ok().and_then(|i| self.loose.list.get(i)).map(|l| l.1);
+            if let Some((i, c)) = copy.and_then(|i| Some((i, self.copies.get_mut(i)?))) {
+                c.put(s, origin);
+                changed = Some(changed.map_or((i, i), |(a, b)| (a.min(i), b.max(i))));
+            }
+        }
+        if changed.is_some() {
+            self.hang();
+        }
+        changed
     }
 
     /// Distance to the nearest surface before `tmax`.
     pub fn closest(&self, o: V3, d: V3, tmax: f32) -> Option<f32> {
-        let leaf = |leaf: u32, o: V3, d: V3, tmax: f32| {
+        let leaf = |leaf: u32, o: V3, d: V3, tmin: f32, tmax: f32| {
             let first = (leaf & !COPY) as usize;
             let tris = self.tris.iter().skip(first).take(1 + (leaf >> 28 & 7) as usize);
-            tris.fold(tmax, |tmax, t| t.hit(o, d, tmax).unwrap_or(tmax))
+            tris.fold(tmax, |tmax, t| t.hit(o, d, tmax).filter(|t| *t > tmin).unwrap_or(tmax))
         };
         let t = self.tree.walk_from(0, o, d, tmax, |at, tmax| {
             if at & COPY != COPY {
-                return leaf(at, o, d, tmax);
+                return leaf(at, o, d, 0.0, tmax);
             }
             let found = self.copies.binary_search_by_key(&(at & !COPY), |c| c.at);
             let Some(c) = found.ok().and_then(|i| self.copies.get(i)) else { return tmax };
+            let (from, to) = c.under(o, d, tmax);
             let (o, d) = (c.to_local.point(o), c.to_local.dir(d));
-            self.tree.walk_from(c.root, o, d, tmax, |at, tmax| leaf(at, o, d, tmax))
+            let t = self.tree.walk_from(c.root, o, d, to, |at, tmax| leaf(at, o, d, from, tmax));
+            if t < to { t } else { tmax }
         });
         (t < tmax).then_some(t)
     }
@@ -508,7 +672,7 @@ mod tests {
 
     use bidcad_doc::Material3d;
     use bidcad_geom::Mat4;
-    use bidcad_scene::{MeshPart, Node};
+    use bidcad_scene::{MeshPart, Node as Placed};
 
     use super::*;
 
@@ -547,7 +711,7 @@ mod tests {
             let (sin, cos) = (a * 0.7).sin_cos();
             // Turned, stretched, and every other one mirrored.
             let m = [[cos * k, -sin, 0.0, a * 2.2], [sin * k, cos, 0.0, a % 3.0], [0.0, 0.3, 0.6, 0.0], [0.0, 0.0, 0.0, 1.0]];
-            let node = Node {
+            let node = Placed {
                 name: String::new(),
                 handle: Default::default(),
                 layer: String::new(),
@@ -564,7 +728,7 @@ mod tests {
     fn copies_stand_where_their_objects_would() {
         let s = scene();
         let mats: Vec<Mat> = s.materials.iter().map(|m| Mat::new(m, 0.0)).collect();
-        let build = |most| Accel::build(&s, &mats, Vec3::ZERO, most);
+        let build = |most| Accel::build(&s, &mats, Vec3::ZERO, most, &[]);
         let all = 12 * 40 * 40 * 2;
         let (flat, once) = (build(all).unwrap(), build(all - 1).unwrap());
         assert!(flat.copies.is_empty());
@@ -599,5 +763,98 @@ mod tests {
         assert_eq!(once.copies[2].parts, [0, 2, 0]);
         assert_eq!(once.copies[0].root, once.copies[1].root);
         assert_ne!(once.copies[0].root, once.copies[2].root);
+    }
+
+    fn spot(node: u32, at: Option<Mat4>) -> Spot {
+        Spot { node, at, top: f64::INFINITY }
+    }
+
+    #[test]
+    fn what_is_cut_shows_what_is_below() {
+        let mut s = scene();
+        s.nodes.truncate(1);
+        let mats: Vec<Mat> = s.materials.iter().map(|m| Mat::new(m, 0.0)).collect();
+        let origin = Vec3::new(0.0, 0.0, 5.0);
+        let mut a = Accel::build(&s, &mats, origin, 1 << 20, &[0]).unwrap();
+        s.nodes[0].transform = Mat4::IDENTITY;
+        let mut cut = |top: f64| {
+            a.put(&[Spot { node: 0, at: Some(s.nodes[0].transform), top }], origin);
+            // From above, from below, and along the ball a little over its middle.
+            let hit = |o: V3, d: V3| a.closest(o - v3(0.0, 0.0, 5.0), d, 1e6);
+            [hit(v3(0.1, 0.1, 3.0), v3(0.0, 0.0, -1.0)), hit(v3(0.1, 0.1, -3.0), v3(0.0, 0.0, 1.0)), hit(v3(-3.0, 0.1, 0.4), v3(1.0, 0.0, 0.0))]
+        };
+        let near = |a: Option<f32>, b: f32| a.is_some_and(|a| (a - b).abs() < 0.03);
+        let whole = cut(f64::INFINITY);
+        assert!(near(whole[0], 2.0) && near(whole[1], 2.0) && near(whole[2], 2.1), "{whole:?}");
+        // The inside of its lower half.
+        let half = cut(0.2);
+        assert!(near(half[0], 4.0) && near(half[1], 2.0) && half[2].is_none(), "{half:?}");
+        assert_eq!(cut(-2.0), [None; 3]);
+        assert_eq!(cut(f64::NAN), whole);
+    }
+
+    #[test]
+    fn what_was_moved_is_hit_as_if_it_had_always_been_there() {
+        let s = scene();
+        let mats: Vec<Mat> = s.materials.iter().map(|m| Mat::new(m, 0.0)).collect();
+        let all = 12 * 40 * 40 * 2;
+        let loose = [1u32, 4, 5, 11];
+        let mut a = Accel::build(&s, &mats, Vec3::ZERO, all, &loose).unwrap();
+        assert_eq!(a.loose.list.iter().map(|l| l.0).collect::<Vec<_>>(), loose);
+        let glows = |a: &Accel| a.objects.iter().map(|o| o.glowing.len()).sum::<usize>();
+        let mut h = 7u32;
+        let mut r = || {
+            h = h.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (h >> 8) as f32 / (1u32 << 24) as f32
+        };
+        let mut agree = |a: &Accel, now: &Scene| {
+            let b = Accel::build(now, &mats, Vec3::ZERO, all, &[]).unwrap();
+            let (mut hits, mut apart) = (0, 0);
+            for _ in 0..3000 {
+                let o = v3(r() * 30.0 - 3.0, r() * 12.0 - 6.0, r() * 12.0 - 4.0);
+                let near = (r() * 12.0).floor();
+                let to = v3(near * 2.2 + r() - 0.5, near % 3.0 + r() - 0.5, r() * 4.0 - 0.5);
+                let d = (to - o).unit_or(v3(0.0, 0.0, 1.0));
+                match (a.closest(o, d, 1e6), b.closest(o, d, 1e6)) {
+                    (Some(x), Some(y)) if (x - y).abs() < 1e-3 * (1.0 + x) => hits += 1,
+                    (None, None) => {}
+                    _ => apart += 1,
+                }
+            }
+            assert!(hits > 1000 && apart < 8, "{hits} {apart}");
+        };
+        assert!(a.closest(v3(2.2, 1.0, 9.0), v3(0.0, 0.0, -1.0), 1e6).is_none(), "nowhere before it is put somewhere");
+        a.put(&loose.map(|i| spot(i, Some(s.nodes[i as usize].transform))), Vec3::ZERO);
+        agree(&a, &s);
+        assert!(glows(&a) < glows(&Accel::build(&s, &mats, Vec3::ZERO, all, &[]).unwrap()), "what moves is no lamp");
+        // Up, and two of them turned; the nodes behind the room are the same as before.
+        let mut now = s.clone();
+        let rest: Vec<Node> = a.tree.nodes[a.loose.room..].to_vec();
+        for step in 1..4 {
+            let mut to = Vec::new();
+            for i in loose {
+                let m = &mut now.nodes[i as usize].transform.m;
+                *m = s.nodes[i as usize].transform.m;
+                m[0][3] += 0.3 * f64::from(step);
+                m[2][3] += f64::from(step);
+                to.push(spot(i, Some(now.nodes[i as usize].transform)));
+            }
+            a.put(&to, Vec3::ZERO);
+            agree(&a, &now);
+        }
+        assert_eq!(a.tree.nodes[a.loose.room..], rest[..]);
+        // One of them is nowhere, and somewhere no picture can be of it.
+        let gone = a.put(&[spot(4, None), spot(5, Some(Mat4 { m: [[0.0; 4]; 4] })), spot(3, None), spot(99, None)], Vec3::ZERO);
+        assert_eq!(gone, Some((1, 2)), "those that may be moved");
+        now.nodes.retain({
+            let mut i = 0;
+            move |_| {
+                i += 1;
+                i != 5 && i != 6
+            }
+        });
+        agree(&a, &now);
+        a.put(&loose.map(|i| spot(i, None)), Vec3::ZERO);
+        assert!(a.tree.waiting <= MOST_WAITING);
     }
 }

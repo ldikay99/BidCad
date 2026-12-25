@@ -72,7 +72,10 @@ export interface PictureWatch {
 /** The wasm module, as far as it is needed here. */
 export interface TraceModule extends FinishModule {
   kernelSource(which: number, living: boolean, copies: boolean): string;
-  CardScene: new (scene: Uint8Array, room: number) => Scene;
+  CardScene: {
+    new (scene: Uint8Array, room: number): Scene;
+    forFilm?(scene: Uint8Array, room: number, tracks: string): Scene;
+  };
   CardView: {
     // biome-ignore lint/suspicious/noExplicitAny: the module's own classes, opaque here
     new (scene: any, camera: number, width: number, height: number, fixed: boolean): StudioView;
@@ -83,6 +86,10 @@ export interface TraceModule extends FinishModule {
 type Scene = PackedScene & { free(): void; retake(scene: Uint8Array): boolean };
 interface StudioView extends PackedView<Scene> {
   shareLevel(of: StudioView): void;
+  /** It has the same limits as `of`, or nearly. */
+  agrees?(of: StudioView): boolean;
+  /** The light of one unit of the film. */
+  unit?(): number;
   setTime(time: number): void;
   setUntil(scene: Scene, pose: Float64Array): void;
   setAim(x: number, y: number): void;
@@ -124,6 +131,8 @@ const SWIFT_REMEMBERED = 24;
 const AIMS = 16;
 /** Away from the seeds of the frames of a video, a multiple of `AIMS`. */
 const ELSEWHERE = 2 ** 24;
+/** The number of a grade that is the exposure: light in units of the film. */
+const EXPOSURE = 3;
 /** Frames whose light is remembered in the next one, about. */
 const REMEMBERED = 8;
 /** Share of a new frame's exposure and white balance: they follow a moving camera slowly. */
@@ -164,8 +173,11 @@ export class Studio {
     this.#developer = d;
   }
 
-  /** Throws `NoCard` when there is none or it is too small, and `Error` for a scene that cannot be read. */
-  static async open(module: TraceModule, bytes: Uint8Array, card?: Card): Promise<Studio> {
+  /**
+   * Throws `NoCard` when there is none or it is too small, and `Error` for a scene that cannot be read. `tracks`: those
+   * of the tour (JSON) when it is for a film in which something moves; `bytes` then have all that does.
+   */
+  static async open(module: TraceModule, bytes: Uint8Array, card?: Card, tracks = ""): Promise<Studio> {
     const on = card ?? (await openCard());
     const guess = Studio.#needs;
     try {
@@ -174,7 +186,10 @@ export class Studio {
       const kernels = Promise.all([CardTracer.compile(work, guess), Developer.compile(work)]);
       kernels.catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve));
-      const scene = new module.CardScene(bytes, Math.min(on.maxBinding, on.device.limits.maxBufferSize));
+      const room = Math.min(on.maxBinding, on.device.limits.maxBufferSize);
+      const { CardScene } = module;
+      const scene =
+        tracks && CardScene.forFilm ? CardScene.forFilm(bytes, room, tracks) : new CardScene(bytes, room);
       await kernels;
       const needs = { living: scene.living(), copies: scene.copies?.() ?? false };
       Studio.#needs = needs;
@@ -239,6 +254,25 @@ export class Studio {
     const view = this.#view(camera, width, height, fixed);
     view.shareLevel(this.#level);
     return view;
+  }
+
+  /** Put what moves in the film where it is in this frame, and count its light in a unit that fits. */
+  async #move(p: PictureSpec, signal?: AbortSignal): Promise<void> {
+    if (p.time === undefined || this.#tracer.move(p.time) !== "relit" || !this.#level) return;
+    const old = this.#level;
+    this.#level = null;
+    (await this.#ready(p.camera, p.width, p.height, p.fixedExposure ?? false, signal)).free();
+    const now = this.#level as StudioView | null;
+    if (now?.agrees?.(old)) {
+      now.free();
+      this.#level = old;
+      return;
+    }
+    // The frames before are counted in another unit.
+    this.#before = null;
+    const k = (now?.unit?.() ?? 1) / (old.unit?.() ?? 1);
+    if (this.#grade) this.#grade[EXPOSURE] = (this.#grade[EXPOSURE] ?? 0) * k;
+    old.free();
   }
 
   /** Room for a picture; throws `CardLost` when the card has none. */
@@ -371,6 +405,7 @@ export class Studio {
   frame(p: PictureSpec, signal?: AbortSignal, onPart: () => void = () => undefined): Promise<GPUTexture> {
     return this.#turn(async () => {
       const { width, height, samples, seed = 1, denoise = true } = p;
+      await this.#move(p, signal);
       // This frame goes where the one before the last was.
       const last = this.#before;
       this.#before = null;

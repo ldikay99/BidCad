@@ -37,8 +37,8 @@ mod sky;
 #[allow(dead_code)]
 mod tonemap;
 
-pub use pack::{COMMON_ROOM, MAX_TRIANGLES, Part, SETTINGS, most_triangles, room_of};
-pub use session::{Error, MAX_SIDE, Session, View};
+pub use pack::{COMMON_ROOM, Change, MAX_TRIANGLES, Part, SETTINGS, most_triangles, room_of};
+pub use session::{Error, MAX_SIDE, Moment, Session, View};
 
 /// The kernels, by file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

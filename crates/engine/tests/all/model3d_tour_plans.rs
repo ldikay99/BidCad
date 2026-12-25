@@ -212,7 +212,7 @@ fn track(r: &Rig, channel: &str) -> Vec<(f64, f64)> {
 }
 
 #[test]
-fn a_model_that_builds_itself_is_one_take_in_one_step() {
+fn a_model_that_builds_itself_is_filmed_in_one_step() {
     let mut r = house();
     let build = "model3d.tour.build";
     let v = r.run(build, json!({}));
@@ -221,13 +221,15 @@ fn a_model_that_builds_itself_is_one_take_in_one_step() {
     let (from, to) = (v["built"][0].as_f64().unwrap(), v["built"][1].as_f64().unwrap());
     assert!(from > 2.0 && to > from + 5.0 && to < 16.0, "{v:#}");
     assert!(v["indoors"][0].as_f64().unwrap() > to, "nobody is inside before the walls are there: {v:#}");
-    // One take: the parts of it are joined, and nothing stands still or jumps there.
-    let stops = v["stops"].as_array().unwrap();
-    assert!(stops.len() > 20 && stops.iter().all(|s| s["cut"] != json!(true)));
+    // One take until it is outside again: the parts of it are joined, and nothing stands still or jumps there. The
+    // garden is empty: a cut to the whole building.
     let Shape3d::Tour { stops, .. } = shape(&r) else { panic!("a tour") };
     let m = Motion::new(&stops, false).unwrap();
+    let cut = m.jumps()[0];
+    assert!(stops.len() > 20 && m.jumps().len() == 1 && v["shots"] == json!(2) && (20.0..27.0).contains(&cut), "{v:#}");
+    close(v["indoors"][1].as_f64().unwrap(), cut);
     // The drawing is in millimetres.
-    let speeds: Vec<f64> = (1..290).map(|i| m.speed(f64::from(i) / 10.0) / 1000.0).collect();
+    let speeds: Vec<f64> = (1..(cut * 10.0) as i32 - 10).map(|i| m.speed(f64::from(i) / 10.0) / 1000.0).collect();
     assert!(speeds.iter().all(|s| (0.05..9.0).contains(s)), "{speeds:?}");
     assert!(speeds.windows(2).all(|w| (w[1] - w[0]).abs() < 0.9), "{speeds:?}");
     // Lines, then the model, from nothing to all of it; night becomes day.

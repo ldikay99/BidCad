@@ -473,6 +473,7 @@ dependencies = [
  "bidcad-raytrace",
  "bidcad-scene",
  "naga",
+ "serde_json",
  "thiserror",
  "wgpu",
 ]

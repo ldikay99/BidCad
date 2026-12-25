@@ -14,6 +14,7 @@ mod flight;
 mod lines;
 mod motion;
 pub(crate) mod nav;
+mod opens;
 mod overture;
 mod part;
 mod ready;
@@ -22,17 +23,19 @@ mod route;
 mod seen;
 mod shots;
 pub(crate) mod solid;
+mod takes;
 mod tracks;
 
 use bidcad_doc::{Handle, TourStop3d, Track3d};
 use bidcad_geom::{Mat4, Vec3};
 
 pub use assembly::{Assembly, Stage, Stand};
-pub use built::built;
+pub use built::{built, cut_material};
 pub use fit::{Close, MAX_SAMPLES, Sample, simplify, stop_at, stretch_to};
 pub use flight::{Flight, Flown, Place, Style as FlightStyle, flight};
 pub use lines::draw_plan;
 pub use motion::{Motion, Pose, ShotSpan};
+pub use opens::Opens;
 pub use overture::{Overture, goes_on, overture};
 pub use part::{part_of_room, room_for};
 pub use ready::{Made, Orbit, RoomTour, building, orbit, rooms_in_order, through};
@@ -40,6 +43,7 @@ pub use review::{Fault, FaultKind, review};
 pub use route::{Leg, route};
 pub use shots::{About, CLEAR, Director, OUTSIDE, Shot, ShotKind, cut_together};
 pub use solid::{Crossing, Door, Room, Solids, crossings, doors_passed, rooms};
+pub use takes::flight_in_takes;
 pub use tracks::{CHANNELS, Light, Tracks, bounds, open_channel, opens};
 
 /// Height of the eyes of somebody walking, metres.

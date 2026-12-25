@@ -13,6 +13,9 @@ declare module "#wasm-trace" {
   }
   export class CardScene {
     constructor(scene: Uint8Array, room: number);
+    static forFilm(scene: Uint8Array, room: number, tracks: string): CardScene;
+    at(time: number): Uint32Array | undefined;
+    takeChanges(): Uint8Array;
     counts(): Uint32Array;
     living(): boolean;
     copies(): boolean;
@@ -31,6 +34,8 @@ declare module "#wasm-trace" {
       fixed: boolean,
     ): CardView;
     shareLevel(of: CardView): void;
+    agrees(of: CardView): boolean;
+    unit(): number;
     setTime(time: number): void;
     setAim(x: number, y: number): void;
     setUntil(scene: CardScene, pose: Float64Array): void;

@@ -149,7 +149,7 @@ camera goes smoothly from one to the next. Every tour is made and changed with c
 | `model3d.tour.route` | Corrects one stretch: through the doors, or around the building |
 | `model3d.tour.path` | The exact camera of every image at a number of images a second |
 | `model3d.tour.flight` | One take that flows: down from outside like a drone, in by the door, through the rooms, out into the garden and a look back at the house |
-| `model3d.tour.build` | One take in which the plan is drawn with light and the model builds itself, then a flight through it or once around it |
+| `model3d.tour.build` | A film in which the plan is drawn with light and the model builds itself, then a flight through it or once around it |
 | `model3d.tour.film` | A short film of the building: 6 to 10 shots with cuts, outside and in the best rooms |
 | `model3d.tour.shot` | One ready-made shot of an object, a room, the building or what the view shows |
 | `model3d.tour.keys` | The tour as an animation: every key with its time, the shots, the tracks |
@@ -307,11 +307,16 @@ moment to let the sun move unseen, with tracks as in `model3d.tour.new`:
 
 ### The model builds itself
 
-`model3d.tour.build {}` makes 30 seconds without a cut: at night the lines of the plan are drawn with light, the
+`model3d.tour.build {}` makes 30 seconds: at night the lines of the plan are drawn with light, the
 walls rise, furniture comes down, plants grow, ceilings and roof close, it becomes day, and the camera, which looked
-down on all of it, goes on as a flight through the finished rooms. Any model will do: several storeys are built one
-after the other, and one without a door from outside is seen from around it at the end. Nothing is added to the drawing
-but the tour.
+down on all of it, goes on without a cut as a flight through the finished rooms. Any model will do: several storeys are
+built one after the other, and one without a door from outside is seen from around it at the end. Nothing is added to the
+drawing but the tour.
+
+The film ends with the whole building in the picture, and shows a room upstairs when there is one. The flight goes
+there itself where it can: up the stairs when there is time for it, out into the garden when there is one to see. Else
+the film is cut to the room and to the building; `shots` in the answer says how many shots it has. With `from`, `through`
+or `to` it goes as told, in one take.
 
 | Said | Call |
 |---|---|

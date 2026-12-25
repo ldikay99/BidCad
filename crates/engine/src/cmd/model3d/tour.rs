@@ -339,6 +339,18 @@ impl Model {
         let solids = Solids::new(d, &scene, region);
         Ok(Model { scene, solids })
     }
+
+    /// Opens the doors a motion goes through and looks at the model with them; how many they were.
+    fn open_doors(&mut self, cmd: &str, s: &mut Session, m: &Motion, eyes: &[Vec3]) -> Result<usize> {
+        let n = open_doors(cmd, s, m, &self.solids, eyes)?;
+        if n > 0 {
+            let d = s.doc()?;
+            let scene = built(d);
+            self.solids = self.solids.again(&self.scene, d, &scene);
+            self.scene = scene;
+        }
+        Ok(n)
+    }
 }
 
 /// The box around a motion with a margin, metres.
@@ -431,6 +443,11 @@ fn tour_json(t: &Tour, metres: f64) -> Value {
 
 /// The answer of the commands that make or change a tour.
 fn report(cmd: &str, s: &Session, p: &Value, t: &Tour, message: String) -> Result<Map<String, Value>> {
+    report_on(cmd, s, p, t, message, None)
+}
+
+/// The same by who has the whole model at hand.
+fn report_on(cmd: &str, s: &Session, p: &Value, t: &Tour, message: String, model: Option<&Model>) -> Result<Map<String, Value>> {
     let metres = 1.0 / per_metre(s);
     let mut out = match tour_json(t, metres) {
         Value::Object(o) => o,
@@ -440,8 +457,8 @@ fn report(cmd: &str, s: &Session, p: &Value, t: &Tour, message: String) -> Resul
     if flag(cmd, p, "check", true)?
         && let Some(m) = t.motion(metres)
     {
-        let model = Model::new(s, reach_of(&m))?;
-        let list = findings(t, &m, &model.solids, per_metre(s));
+        let own = if model.is_none() { Some(Model::new(s, reach_of(&m))?) } else { None };
+        let list = model.or(own.as_ref()).map_or_else(Vec::new, |k| findings(t, &m, &k.solids, per_metre(s)));
         let texts: Vec<&str> = list.iter().filter_map(|f| f.get("message").and_then(Value::as_str)).take(5).collect();
         if !texts.is_empty() {
             message = format!("{message} {}", texts.join(" ")).trim().to_string();
@@ -862,12 +879,12 @@ fn run_rooms(s: &mut Session, p: &Value) -> Result<Value> {
     let (open, closed) = (opens(cmd, p)?, false);
     let mut made = motion::Made::default();
     let mut opened = 0;
+    let mut model = Model::new(s, None)?;
     // Once more when doors were opened: their leaves stand in the rooms now.
     for _ in 0..3 {
-        let model = Model::new(s, None)?;
         made = motion::rooms_in_order(&model.scene, &model.solids, &rooms, &o).map_err(|e| refused(cmd, e))?;
         let Some(m) = Motion::new(&made.stops, closed).filter(|_| open) else { break };
-        let n = open_doors(cmd, s, &m, &model.solids, &[])?;
+        let n = model.open_doors(cmd, s, &m, &[])?;
         opened += n;
         if n == 0 {
             break;
@@ -972,11 +989,11 @@ fn run_cameras(s: &mut Session, p: &Value) -> Result<Value> {
     let speed = size_opt(cmd, p, "speed")?.map(|v| v / per);
     let (open, mut opened) = (opens(cmd, p)?, 0);
     let mut stops = Vec::new();
+    let mut model = Model::new(s, None)?;
     for _ in 0..3 {
-        let model = Model::new(s, None)?;
         stops = motion::through(&model.scene, &model.solids, &way, speed).0;
         let Some(m) = Motion::new(&stops, false).filter(|_| open) else { break };
-        let n = open_doors(cmd, s, &m, &model.solids, &eyes)?;
+        let n = model.open_doors(cmd, s, &m, &eyes)?;
         opened += n;
         if n == 0 {
             break;

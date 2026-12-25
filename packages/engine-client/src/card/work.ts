@@ -103,11 +103,12 @@ export class Work {
     this.#buffers.delete(name);
   }
 
-  write(name: string, data: Uint32Array | Uint8Array | Float32Array): void {
+  /** `to`: the byte of the buffer where it begins. */
+  write(name: string, data: Uint32Array | Uint8Array | Float32Array, to = 0): void {
     const bytes = new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength);
     // In parts: each is held a second time on its way.
     for (let at = 0; at < bytes.length; at += WRITE_BYTES)
-      this.card.device.queue.writeBuffer(this.named(name), at, bytes.subarray(at, at + WRITE_BYTES));
+      this.card.device.queue.writeBuffer(this.named(name), to + at, bytes.subarray(at, at + WRITE_BYTES));
   }
 
   /** Compile kernels. `picture` adds a texture that they draw into. */

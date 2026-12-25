@@ -136,7 +136,8 @@ pub fn review(m: &Motion, solids: &Solids, rooms: &[Room]) -> Vec<Fault> {
             let roofed = solids.free(q.eye, Vec3::Z, 12.0) < 12.0;
             let most = if roofed { FAST.0 } else { FAST.1 };
             let then = (l.time + 0.1).min(to);
-            let angle = if then > l.time { q.forward().dot(m.at(then).forward()).clamp(-1.0, 1.0).acos() / (then - l.time) } else { 0.0 };
+            // At the end of a shot the two moments may be the same but for the last bit.
+            let angle = if then - l.time > 1e-3 { q.forward().dot(m.at(then).forward()).clamp(-1.0, 1.0).acos() / (then - l.time) } else { 0.0 };
             for (w, over) in worst.iter_mut().zip([m.speed(l.time) / most, angle / TURNS]) {
                 if over > w.0 {
                     *w = (over, l.time);

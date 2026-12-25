@@ -207,7 +207,7 @@ fn box2(l: &[Vec2]) -> (Vec2, Vec2) {
 impl Ground<'_> {
     /// Places of a room where somebody can stand.
     pub(super) fn places(&self, r: &Room) -> Vec<(u32, Vec3, f64)> {
-        let Some(nav) = &self.nav else { return Vec::new() };
+        let Some(nav) = self.nav() else { return Vec::new() };
         let (lo, hi) = box2(&r.outline);
         let every = ((hi - lo).x.max((hi - lo).y) / 14.0).clamp(0.2, 2.0);
         let mut all = nav.over(|p| r.holds(p), r.z, lo, hi, every);
@@ -277,7 +277,7 @@ impl Ground<'_> {
 
     /// Where people come in: just inside a door that leads outside.
     fn entrance(&self, rooms: &[Room]) -> Option<(u32, f64)> {
-        let nav = self.nav.as_ref()?;
+        let nav = self.nav()?;
         crate::walk::ways_in(&self.solids.doors, rooms).into_iter().find_map(|w| {
             let k = nav.nearest(w.at + Vec3::Z * EYE_HEIGHT, 0.6, 2.0)?;
             Some((k, w.azimuth))
@@ -328,7 +328,7 @@ fn walk(g: &Ground, rooms: &[Room], o: &RoomTour, only: Option<&[Handle]>) -> Re
     if left.is_empty() {
         return Err("There are no rooms: a room is a floor with walls around it.".into());
     }
-    let nav = g.nav.as_ref().ok_or("There is no floor to walk on.")?;
+    let nav = g.nav().ok_or("There is no floor to walk on.")?;
     let start = if o.order.is_empty() { g.entrance(rooms) } else { None };
     let (mut here, arrive) = match start {
         Some(s) => s,

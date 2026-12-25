@@ -15,6 +15,12 @@ use crate::{MeshPart, Node, Scene, SceneMesh};
 /// Colour of a cut in what is being built, linear red, green and blue: that of the 3D view.
 pub const CUT: [f32; 3] = [1.0, 0.63, 0.24];
 const CUT_STRENGTH: f32 = 1.2;
+
+/// What the cut through something that is being built is made of: light.
+pub fn cut_material() -> Material3d {
+    Material3d { name: "\u{1}cut".into(), color: [0.0; 3], emission: CUT, emission_strength: CUT_STRENGTH, ..Material3d::default() }
+}
+
 /// Points this close are one, metres.
 const SAME: f64 = 1e-5;
 
@@ -154,13 +160,7 @@ impl Assembly {
             scene.nodes.push(n);
         }
         if cut_any {
-            scene.materials.push(Material3d {
-                name: "\u{1}cut".into(),
-                color: [0.0; 3],
-                emission: CUT,
-                emission_strength: CUT_STRENGTH,
-                ..Material3d::default()
-            });
+            scene.materials.push(cut_material());
         }
         // A lamp shines from where it is.
         scene.lights.retain_mut(|l| match lamps.get(&l.handle) {

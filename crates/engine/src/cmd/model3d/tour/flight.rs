@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::super::guide::{self, Guide, guide};
 use super::super::{in_model_space, per_metre, size_opt};
-use super::{Model, NAME, Tour, in_units, keep_planned, lens, num, open_doors, opens, range, report, room_named, round, which};
+use super::{Model, NAME, Tour, in_units, keep_planned, lens, num, opens, range, report_on, room_named, round, which};
 use crate::cmd::{CommandSpec, bad, refused, str_param};
 use crate::{Result, Session};
 
@@ -125,16 +125,16 @@ pub(super) fn asked(cmd: &str, s: &Session, p: &Value, rooms: &[Room]) -> Result
     })
 }
 
-/// Plans a flight and opens the doors on its way; how many they were.
-pub(super) fn fly(cmd: &str, s: &mut Session, rooms: &[Room], o: &Flight, open: bool) -> Result<(Flown, usize)> {
+/// Plans a flight and opens the doors on its way; how many they were. `takes`: it may be cut where that shows more.
+pub(super) fn fly(cmd: &str, s: &mut Session, model: &mut Model, rooms: &[Room], o: &Flight, (open, takes): (bool, bool)) -> Result<(Flown, usize)> {
+    let plan = if takes { motion::flight_in_takes } else { motion::flight };
     let mut made = Flown::default();
     let mut opened = 0;
     // Once more when doors were opened: their leaves stand in the rooms now.
     for _ in 0..3 {
-        let model = Model::new(s, None)?;
-        made = motion::flight(&model.scene, &model.solids, rooms, o).map_err(|e| refused(cmd, e))?;
+        made = plan(&model.scene, &model.solids, rooms, o).map_err(|e| refused(cmd, e))?;
         let Some(m) = Motion::new(&made.stops, false).filter(|_| open) else { break };
-        let n = open_doors(cmd, s, &m, &model.solids, &[])?;
+        let n = model.open_doors(cmd, s, &m, &[])?;
         opened += n;
         if n == 0 {
             break;
@@ -154,7 +154,8 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let p = &p;
     let o = asked(CMD, s, p, &rooms)?;
     let open = opens(CMD, p)?;
-    let (made, opened) = fly(CMD, s, &rooms, &o, open)?;
+    let mut model = Model::new(s, None)?;
+    let (made, opened) = fly(CMD, s, &mut model, &rooms, &o, (open, false))?;
     let t = keep_planned(CMD, s, p, "Flight", in_units(made.stops, per), false, plan_of(p))?;
     let names: Vec<&str> = made.rooms.iter().take(8).map(|r| r.0.as_str()).filter(|n| !n.is_empty()).collect();
     let mut text = format!("Flight \"{}\": one take of {} s", t.model.name, guide::number_text(round(o.seconds)));
@@ -177,7 +178,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some((a, b)) = empty {
         text += &format!(" There is little to see from {} s to {} s.", guide::number_text(round(*a)), guide::number_text(round(*b)));
     }
-    let mut r = report(CMD, s, p, &t, text)?;
+    let mut r = report_on(CMD, s, p, &t, text, Some(&model))?;
     r.insert("kept".into(), json!(kept));
     r.insert("rooms".into(), json!(made.rooms.iter().map(|(n, h)| json!({ "room": n, "handle": h.hex() })).collect::<Vec<_>>()));
     r.insert("indoors".into(), json!(made.indoors.map(|(a, b)| [round(a), round(b)])));

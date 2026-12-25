@@ -184,6 +184,14 @@ impl Tree {
         Tree { nodes, order: items.iter().map(|i| i.id).collect(), waiting }
     }
 
+    /// The box around all of it; `None` for a tree of nothing.
+    pub fn bounds(&self) -> Option<Aabb> {
+        children(self.nodes.first()?).map(|c| c.0).reduce(|mut a, b| {
+            a.join(&b);
+            a
+        })
+    }
+
     /// Walk to the items whose boxes the ray may touch before `tmax`, near ones first. `visit` gets
     /// a place in `order` and may shorten the ray.
     pub fn walk(&self, o: V3, d: V3, tmax: f32, mut visit: impl FnMut(usize, f32) -> f32) {
@@ -236,7 +244,7 @@ pub fn children(n: &Node) -> impl Iterator<Item = (Aabb, u32)> + '_ {
     })
 }
 
-fn pack(kids: &[(Aabb, u32)]) -> Node {
+pub fn pack(kids: &[(Aabb, u32)]) -> Node {
     let mut n: Node = [0; 16];
     let mut all = Aabb::EMPTY;
     kids.iter().for_each(|(b, _)| all.join(b));

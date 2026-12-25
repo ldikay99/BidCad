@@ -68,6 +68,9 @@ fn closest(o: vec3f, d: vec3f, tmax: f32, lane: u32) -> Hit {
   var d_ = d;
   var inv_ = inv;
   var in_ = NONE;
+  // The part of the ray that counts there, and whether what it hit first it hit from inside.
+  var span = vec2f(0.0, tmax);
+  var inside = false;
   var sp = 0u;
   var at = 0u;
   loop {
@@ -76,7 +79,7 @@ fn closest(o: vec3f, d: vec3f, tmax: f32, lane: u32) -> Hit {
       let n1 = nodes[at * 4u + 1u];
       let n2 = nodes[at * 4u + 2u];
       let kids = nodes[at * 4u + 3u];
-      let t = enter(n0, n1, n2.xy, o_, inv_, hit.t);
+      let t = enter(n0, n1, n2.xy, o_, inv_, select(hit.t, min(hit.t, span.y), COPIES));
       // Nearest first: a sorting network over distance and child. (The bits of distances sort like
       // the distances.)
       let bits = bitcast<vec4u>(t);
@@ -99,6 +102,9 @@ fn closest(o: vec3f, d: vec3f, tmax: f32, lane: u32) -> Hit {
       if (b.x < FAR_BITS) { stack[sp * 64u + lane] = b.y; sp += 1u; }
       if (a.x < FAR_BITS) { at = a.y; continue; }
     } else if (COPIES && at == BACK) {
+      // Something solid is cut there: its cut is what is seen.
+      if (span.x > 0.0 && hit.copy_ == in_ && inside) { hit.t = span.x; hit.copy_ |= CUT; }
+      span = vec2f(0.0, tmax);
       o_ = o;
       d_ = d;
       inv_ = inv;
@@ -108,6 +114,7 @@ fn closest(o: vec3f, d: vec3f, tmax: f32, lane: u32) -> Hit {
       o_ = copy_across(in_, 0u, vec4f(o, 1.0));
       d_ = copy_across(in_, 0u, vec4f(d, 0.0));
       inv_ = inverse_of(d_);
+      span = copy_under(in_, o, d, tmax);
       stack[sp * 64u + lane] = BACK;
       sp += 1u;
       at = tris[in_ + 6u].x;
@@ -117,7 +124,10 @@ fn closest(o: vec3f, d: vec3f, tmax: f32, lane: u32) -> Hit {
       let n = (at >> 28u) & 7u;
       for (var i = first; i <= first + n; i++) {
         let h = cross_triangle(i, o_, d_, hit.t);
-        if (h.x < hit.t) { hit = Hit(h.x, i, h.y, h.z, in_); }
+        if (h.x < hit.t && (!COPIES || (h.x > span.x && h.x < span.y))) {
+          hit = Hit(h.x, i, h.y, h.z, in_);
+          if (COPIES) { inside = dot(cross(bitcast<vec3f>(tris[i * 3u + 1u].xyz), bitcast<vec3f>(tris[i * 3u + 2u].xyz)), d_) > 0.0; }
+        }
       }
     }
     if (sp == 0u) { break; }
@@ -156,6 +166,7 @@ fn passes(o: vec3f, d: vec3f, tmax: f32, rule: u32, lane: u32) -> vec3f {
   var d_ = d;
   var inv_ = inv;
   var copy_ = NONE;
+  var span = vec2f(0.0, tmax);
   var sp = 0u;
   var at = 0u;
   loop {
@@ -164,7 +175,7 @@ fn passes(o: vec3f, d: vec3f, tmax: f32, rule: u32, lane: u32) -> vec3f {
       let n1 = nodes[at * 4u + 1u];
       let n2 = nodes[at * 4u + 2u];
       let kids = nodes[at * 4u + 3u];
-      let t = enter(n0, n1, n2.xy, o_, inv_, tmax);
+      let t = enter(n0, n1, n2.xy, o_, inv_, select(tmax, span.y, COPIES));
       let in_ = t < vec4f(FAR);
       if (in_.w) { stack[sp * 64u + lane] = kids.w; sp += 1u; }
       if (in_.z) { stack[sp * 64u + lane] = kids.z; sp += 1u; }
@@ -175,11 +186,13 @@ fn passes(o: vec3f, d: vec3f, tmax: f32, rule: u32, lane: u32) -> vec3f {
       d_ = d;
       inv_ = inv;
       copy_ = NONE;
+      span = vec2f(0.0, tmax);
     } else if (COPIES && at >= COPY) {
       copy_ = at & 0xfffffffu;
       o_ = copy_across(copy_, 0u, vec4f(o, 1.0));
       d_ = copy_across(copy_, 0u, vec4f(d, 0.0));
       inv_ = inverse_of(d_);
+      span = copy_under(copy_, o, d, tmax);
       stack[sp * 64u + lane] = BACK;
       sp += 1u;
       at = tris[copy_ + 6u].x;
@@ -189,7 +202,7 @@ fn passes(o: vec3f, d: vec3f, tmax: f32, rule: u32, lane: u32) -> vec3f {
       let n = (at >> 28u) & 7u;
       for (var i = first; i <= first + n; i++) {
         let h = cross_triangle(i, o_, d_, tmax);
-        if (h.x >= tmax) { continue; }
+        if (h.x >= tmax || (COPIES && (h.x <= span.x || h.x >= span.y))) { continue; }
         var mat = tris[i * 3u].w;
         if ((rule & SKIP_EMISSIVE) != 0u && (mat & EMISSIVE) != 0u) { continue; }
         if ((mat & SEE_THROUGH) == 0u) { return vec3f(0.0); }

@@ -772,6 +772,11 @@ impl Assembly {
         self.ways.is_empty()
     }
 
+    /// The objects that are not always where they stand, by their numbers.
+    pub fn moving(&self) -> impl Iterator<Item = usize> + '_ {
+        self.ways.iter().enumerate().filter(|(_, w)| **w != Way::Stays).map(|(i, _)| i)
+    }
+
     /// How high the model is.
     fn height(&self, build: f64) -> f64 {
         let i = self.front.partition_point(|f| f.0 <= build);

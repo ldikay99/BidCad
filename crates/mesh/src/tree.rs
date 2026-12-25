@@ -25,6 +25,33 @@ pub(crate) struct Tree {
     items: Vec<u32>,
 }
 
+/// Nodes a ray has still to look at and where it comes into them. Every node halves its items, so a tree of all numbers
+/// a `u32` has is 32 deep, and no more nodes than that wait: they need no memory of their own for each ray.
+struct Waiting {
+    nodes: [(u32, f64); 40],
+    count: usize,
+}
+
+impl Default for Waiting {
+    fn default() -> Waiting {
+        Waiting { nodes: [(0, 0.0); 40], count: 0 }
+    }
+}
+
+impl Waiting {
+    fn push(&mut self, n: (u32, f64)) {
+        if let Some(q) = self.nodes.get_mut(self.count) {
+            *q = n;
+            self.count += 1;
+        }
+    }
+
+    fn pop(&mut self) -> Option<(u32, f64)> {
+        self.count = self.count.checked_sub(1)?;
+        self.nodes.get(self.count).copied()
+    }
+}
+
 fn axis(v: Vec3, k: u32) -> f64 {
     match k {
         0 => v.x,
@@ -152,7 +179,8 @@ impl Tree {
         if enter(&root.bounds, limit).is_none() {
             return;
         }
-        let mut stack = vec![(0u32, 0.0f64)];
+        let mut stack = Waiting::default();
+        stack.push((0, 0.0));
         while let Some((n, t)) = stack.pop() {
             if t > limit {
                 continue;
@@ -170,8 +198,14 @@ impl Tree {
             let a = enter(&self.nodes.at(node.first).bounds, limit);
             let b = enter(&self.nodes.at(node.second).bounds, limit);
             match (a, b) {
-                (Some(x), Some(y)) if x <= y => stack.extend([(node.second, y), (node.first, x)]),
-                (Some(x), Some(y)) => stack.extend([(node.first, x), (node.second, y)]),
+                (Some(x), Some(y)) if x <= y => {
+                    stack.push((node.second, y));
+                    stack.push((node.first, x));
+                }
+                (Some(x), Some(y)) => {
+                    stack.push((node.first, x));
+                    stack.push((node.second, y));
+                }
                 (Some(x), None) => stack.push((node.first, x)),
                 (None, Some(y)) => stack.push((node.second, y)),
                 (None, None) => {}

@@ -420,6 +420,9 @@ pub struct Scene3dFile {
     pub triangles: f64,
     /// What is done with the light of the picture (`render.grade`), as JSON; empty: nothing.
     pub grade: String,
+    /// With `film`: the tracks of all that moves in the scene from that moment on, the sun too, as JSON, for the one who
+    /// makes the images. Empty: nothing does.
+    pub tracks: String,
     /// The view that was used when it is not a camera of the drawing: give it back to see the same again.
     /// Its place and directions, how wide it sees and the shape of the canvas.
     #[ts(optional = nullable)]

@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bidcad_doc::{Layer3d, LayerKind3d, LayerMask3d, LightKind, MaskBy3d, Material3d, Scene3d};
+use bidcad_doc::{Category3d, Handle, Layer3d, LayerKind3d, LayerMask3d, LightKind, MaskBy3d, Material3d, Scene3d};
 use bidcad_geom::Mat4;
 use bidcad_raytrace::{Film, Options, Renderer, Tile, look_at, scene_to_bytes};
-use bidcad_raytrace_gpu::{Kernel, Part, Session, View, shader};
+use bidcad_raytrace_gpu::{COMMON_ROOM, Kernel, Part, Session, View, shader};
 use bidcad_scene::picture::from_texels;
+use bidcad_scene::tour::{Assembly, Stand, Tracks};
 use bidcad_scene::{MeshPart, Scene, SceneMesh};
 use wgpu::BufferUsages as U;
 use wgpu::util::{BufferInitDescriptor, DeviceExt as _};
@@ -68,7 +69,12 @@ impl Card {
     }
 
     /// The mean light of every pixel, as `packages/engine-client/src/card/tracer.ts` makes it.
-    fn picture(&self, mut s: Session) -> Vec<[f32; 3]> {
+    fn picture(&self, s: Session) -> Vec<[f32; 3]> {
+        self.picture_at(s, &[])
+    }
+
+    /// The same at the last of the `times` of a film, for which the scene was put in place at each of them.
+    fn picture_at(&self, mut s: Session, times: &[f64]) -> Vec<[f32; 3]> {
         let d = &self.device;
         let view = View::new(&s, 0, W, H, true).unwrap();
         let (living, copies) = (s.living(), s.copies());
@@ -78,6 +84,10 @@ impl Card {
         for (i, name) in (0..).zip(["table", "nodes", "tris", "skins"]) {
             have.insert(name, d.create_buffer_init(&BufferInitDescriptor { label: Some(name), contents: &s.take_buffer(i), usage }));
         }
+        // The look around comes first, when nothing that moves is there.
+        let names = ["table", "nodes", "tris", "skins"];
+        let told: Vec<(&str, u32, Vec<u8>)> =
+            times.iter().flat_map(|t| s.at(*t).unwrap().changes).map(|c| (names[c.buffer as usize], c.at, c.bytes)).collect();
         let pixels = u64::from(W * H) * 16;
         let places = u64::from(PLACES);
         for (name, size) in [
@@ -153,6 +163,9 @@ impl Card {
             let mut e = d.create_command_encoder(&Default::default());
             e.copy_buffer_to_buffer(&have["cells"], 0, &have["table"], u64::from(at) * 16, u64::from(cells * rows) * 16);
             self.queue.submit([e.finish()]);
+        }
+        for (name, at, bytes) in told {
+            self.queue.write_buffer(&have[name], u64::from(at), &bytes);
         }
         tell(&Part { width: W, height: H, to: SAMPLES, paths: PLACES, ..Part::default() });
         let all = PLACES / 64;
@@ -299,6 +312,60 @@ fn compare(living: bool) {
 #[test]
 fn a_form_stored_once_looks_as_its_copies_would() {
     compare(false);
+}
+
+/// A yard in the sun with two walls, a table and a ball on its way down.
+fn yard() -> Scene {
+    let mut b = Build { scene: Scene { settings: Scene3d { ground: false, ..Scene3d::default() }, ..Scene::default() } };
+    let (stone, wood) = (b.paint([0.7, 0.7, 0.65], 0.9), b.paint([0.5, 0.25, 0.1], 0.6));
+    let of = |b: &mut Build, c: Category3d, h: u64, lo, hi, m| {
+        b.cuboid(lo, hi, m);
+        let n = b.scene.nodes.last_mut().unwrap();
+        (n.category, n.handle) = (c, Handle(h));
+    };
+    of(&mut b, Category3d::Site, 10, v(-6.0, -6.0, -0.2), v(6.0, 6.0, 0.0), stone);
+    of(&mut b, Category3d::Wall, 11, v(-3.0, 1.0, 0.0), v(3.0, 1.4, 2.6), stone);
+    of(&mut b, Category3d::Wall, 12, v(-3.0, -1.5, 0.0), v(-2.6, 1.0, 2.6), stone);
+    of(&mut b, Category3d::Furniture, 13, v(-1.0, -0.8, 0.0), v(0.6, 0.0, 0.8), wood);
+    of(&mut b, Category3d::Furniture, 14, v(1.4, -0.9, 0.0), v(2.2, 0.1, 1.1), wood);
+    b.scene.cameras.push(look_at("front", v(1.5, -7.0, 3.6), v(0.0, 0.0, 1.0), 0.8));
+    b.scene
+}
+
+#[test]
+fn a_film_puts_what_moves_where_a_scene_of_that_moment_has_it() {
+    let tracks = r#"[{"channel":"build","keys":[{"time":0,"value":0},{"time":10,"value":1}]}]"#;
+    let scene = yard();
+    let bytes = scene_to_bytes(&scene);
+    let film = || Session::for_film(&bytes, COMMON_ROOM, tracks).unwrap();
+    let order = Assembly::new(&scene);
+    assert!(film().copies() && order.moving().count() >= 4);
+    // Everything is somewhere at the end, and a second look at the same moment changes nothing.
+    let mut s = film();
+    assert!(!s.at(10.0).unwrap().changes.is_empty());
+    assert!(s.at(10.0).unwrap().changes.is_empty() && s.at(f64::NAN).is_some());
+    let Some(card) = Card::new() else {
+        println!("no adapter: skipped");
+        return;
+    };
+    // In the middle of the time in which a wall rises, and of that in which something comes down.
+    let told = Tracks::new(&serde_json::from_str::<Vec<bidcad_doc::Track3d>>(tracks).unwrap());
+    let stage = |time: f64| told.stage(time);
+    let middle = |which: fn(&Stand) -> bool| {
+        let on: Vec<f64> = (0..=100).map(|t| f64::from(t) / 10.0).filter(|t| order.stands(stage(*t)).iter().any(which)).collect();
+        on[on.len() / 2]
+    };
+    for time in [middle(|s| matches!(s, Stand::UpTo(_))), middle(|s| matches!(s, Stand::At(_)))] {
+        let mut there = scene.clone();
+        order.apply(&mut there, stage(time));
+        assert!(there.nodes.len() < 2 * scene.nodes.len());
+        let own = card.picture(Session::new(&scene_to_bytes(&there)).unwrap());
+        // From one end of the film to the other before it.
+        let moved = card.picture_at(film(), &[10.0, 0.0, time]);
+        let (light, mean, most) = apart(&moved, &own);
+        println!("at {time}: light {light}, apart {mean} on average, {most} at most");
+        assert!(light > 0.0 && mean < 0.03 && most < 0.25, "{time}: {mean} {most}");
+    }
 }
 
 #[test]

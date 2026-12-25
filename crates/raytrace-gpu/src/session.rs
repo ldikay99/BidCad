@@ -1,13 +1,16 @@
 //! A scene on the card and the pictures made of it: everything a driver of the card asks for.
 
+use bidcad_doc::Track3d;
 use bidcad_geom::{Mat4, Vec3};
 use bidcad_raytrace::{Options, active_camera, exterior_camera, interior_camera, look_at, scene_from_bytes};
 use bidcad_scene::pattern::det;
+use bidcad_scene::tour::{Assembly, Opens, Stand, Tracks};
 use bidcad_scene::{Scene, SceneCamera};
 
+use crate::accel::Spot;
 use crate::grade::{Grading, grade};
 use crate::math::v3;
-use crate::pack::{CELL_ROWS, COMMON_ROOM, Limits, Pack, Part, SETTINGS, most_triangles};
+use crate::pack::{CELL_ROWS, COMMON_ROOM, Change, Limits, Pack, Part, SETTINGS, most_triangles};
 use crate::view::Lens;
 
 /// Most pixels along one side of a picture.
@@ -21,6 +24,8 @@ pub enum Error {
     Pack(#[from] crate::pack::Error),
     #[error("the image must be between 1 and {MAX_SIDE} pixels on each side")]
     Size,
+    #[error("the tracks of the film could not be read: {0}")]
+    Tracks(String),
     #[error("a camera takes fourteen numbers")]
     Pose,
 }
@@ -28,7 +33,34 @@ pub enum Error {
 pub struct Session {
     scene: Scene,
     pack: Pack,
+    room: u64,
+    film: Option<Film>,
 }
+
+/// What moves in the film a scene is for.
+struct Film {
+    tracks: Tracks,
+    opens: Opens,
+    /// The order in which it is built, where it is.
+    built: Option<Assembly>,
+    /// The nodes that may move, in order, and where they are at rest.
+    rest: Vec<(u32, Mat4)>,
+    /// Where they are on the card.
+    spots: Vec<Spot>,
+    /// The sun on the card, radians: height and direction.
+    sun: [f64; 2],
+}
+
+/// What the card has to be told of another moment ([`Session::at`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Moment {
+    pub changes: Vec<Change>,
+    /// The sun is somewhere else: what was found of the light is of another scene.
+    pub relit: bool,
+}
+
+/// The sun is taken to be where it was until it has moved this far, radians (a third of a degree).
+const SUN_STEP: f64 = 0.006;
 
 impl Session {
     /// For any card.
@@ -39,8 +71,71 @@ impl Session {
     /// For a card whose kernels may see `room` bytes of a buffer.
     pub fn for_room(scene: &[u8], room: u64) -> Result<Session, Error> {
         let scene = scene_from_bytes(scene)?;
-        let pack = Pack::new(&scene, &Options::from_scene(&scene), most_triangles(room))?;
-        Ok(Session { scene, pack })
+        let pack = Pack::new(&scene, &Options::from_scene(&scene), most_triangles(room), None)?;
+        Ok(Session { scene, pack, room, film: None })
+    }
+
+    /// For the film of a tour, in which doors and drawers open, the sun moves or the model is built: [`Session::at`] puts
+    /// that in place while the scene stays on the card. `scene`: with all that can move in it, the lines of its plan
+    /// too; `tracks`: those of the tour, as JSON. Nothing that moves is there before the first [`Session::at`].
+    pub fn for_film(scene: &[u8], room: u64, tracks: &str) -> Result<Session, Error> {
+        let mut scene = scene_from_bytes(scene)?;
+        let tracks: Vec<Track3d> = serde_json::from_str(tracks).map_err(|e| Error::Tracks(e.to_string()))?;
+        let tracks = Tracks::new(&tracks);
+        let opens = Opens::new(&mut scene, &tracks);
+        let built = tracks.builds().then(|| Assembly::new(&scene));
+        let of = |n: usize| Some((u32::try_from(n).ok()?, scene.nodes.get(n)?.transform));
+        let rest: Vec<(u32, Mat4)> = match &built {
+            Some(a) => a.moving().filter_map(of).collect(),
+            None => opens.nodes().into_iter().filter_map(of).collect(),
+        };
+        let loose: Vec<u32> = rest.iter().map(|r| r.0).collect();
+        let pack = Pack::new(&scene, &Options::from_scene(&scene), most_triangles(room), Some(&loose))?;
+        let sun = sun_of(&scene);
+        Ok(Session { scene, pack, room, film: Some(Film { tracks, opens, built, rest, spots: Vec::new(), sun }) })
+    }
+
+    /// The film at a moment, seconds. `None`: it has to be packed anew for that. Nothing changes where the scene is
+    /// not for a film.
+    pub fn at(&mut self, time: f64) -> Option<Moment> {
+        let Some(f) = &mut self.film else { return Some(Moment::default()) };
+        let mut out = Moment::default();
+        // The brightness of the picture is that of its camera.
+        let light = f.tracks.at(time);
+        let set = &mut self.scene.settings;
+        let was = (set.sun_altitude, set.sun_azimuth);
+        set.sun_altitude = light.sun_altitude.unwrap_or(set.sun_altitude);
+        set.sun_azimuth = light.sun_azimuth.unwrap_or(set.sun_azimuth);
+        let sun = sun_of(&self.scene);
+        if sun.iter().zip(f.sun).any(|(a, b)| (a - b).abs() > SUN_STEP) {
+            out.changes = self.pack.relight(&self.scene, &Options::from_scene(&self.scene), most_triangles(self.room))?;
+            (out.relit, f.sun) = (true, sun);
+            f.spots.clear();
+        } else {
+            (self.scene.settings.sun_altitude, self.scene.settings.sun_azimuth) = was;
+        }
+        let mut spots: Vec<Spot> = f.rest.iter().map(|(node, m)| Spot { node: *node, at: Some(*m), top: f64::INFINITY }).collect();
+        for (n, m) in f.opens.at(&f.tracks, time) {
+            let i = spots.binary_search_by(|s| (s.node as usize).cmp(&n));
+            if let Some(s) = i.ok().and_then(|i| spots.get_mut(i)) {
+                s.at = Some(m);
+            }
+        }
+        if let Some(a) = &f.built {
+            let stage = f.tracks.stage(time);
+            for s in &mut spots {
+                match a.stand(s.node as usize, stage) {
+                    Stand::There => {}
+                    Stand::Gone => s.at = None,
+                    Stand::At(m) => s.at = s.at.map(|own| m.mul(&own)),
+                    Stand::UpTo(h) => s.top = h,
+                }
+            }
+        }
+        let others: Vec<Spot> = spots.iter().enumerate().filter(|(i, s)| f.spots.get(*i) != Some(s)).map(|(_, s)| *s).collect();
+        out.changes.extend(self.pack.put(&others));
+        f.spots = spots;
+        Some(out)
     }
 
     /// Cells to look around in, the row of the table where they go, the rows of each, triangles.
@@ -84,7 +179,8 @@ impl Session {
     /// from them then need no other packing. `false`: it is another world, and nothing changed.
     pub fn retake(&mut self, scene: &[u8]) -> Result<bool, Error> {
         let new = scene_from_bytes(scene)?;
-        let same = same_world(&self.scene, &new);
+        // What moves in a film is not where the scene has it.
+        let same = self.film.is_none() && same_world(&self.scene, &new);
         if same {
             self.scene.cameras = new.cameras;
             self.scene.settings = new.settings;
@@ -92,6 +188,11 @@ impl Session {
         }
         Ok(same)
     }
+}
+
+/// Height and direction of the sun of a scene, radians.
+fn sun_of(s: &Scene) -> [f64; 2] {
+    [s.settings.sun_altitude, s.settings.sun_azimuth].map(|a| if a.is_finite() { a } else { 0.0 })
 }
 
 /// Whether two scenes differ in nothing but their moment, their cameras, which one is active, what is done
@@ -262,6 +363,18 @@ impl View {
     /// remembered of the light stays right.
     pub fn share_level(&mut self, of: &View) {
         self.limits = of.limits;
+    }
+
+    /// As bright as what `of` has learnt, or nearly: in another light of the scene what was found with its limits
+    /// stays right.
+    pub fn agrees(&self, of: &View) -> bool {
+        let (a, b) = (self.limits.level, of.limits.level);
+        a > 0.0 && b > 0.0 && (0.6..=1.7).contains(&(a / b))
+    }
+
+    /// The light of one unit of the film.
+    pub fn unit(&self) -> f32 {
+        self.limits.unit
     }
 
     /// Learn how bright the scene is from the light of a small trial picture, four numbers a

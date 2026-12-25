@@ -114,13 +114,14 @@ fn view3d_images_of_a_film_are_the_same_each_time_and_look_like_the_view() {
     let mut plain = view_of(house(), f64::from(W), f64::from(H));
     plain.set_options(Options3d { grid: false, ..plain.options() });
     let (screen, _) = gpu.shoot(&mut plain, 1, W, H);
-    let still = |n: usize| {
+    let shot = |n: usize| {
         let mut view = view_of(house(), f64::from(W), f64::from(H));
         view.set_options(Options3d { grid: false, ..view.options() });
         let at = ((view.camera().pose(), 0.0), None);
         view.set_film(Some(Film3d { shots: vec![at; n], glow: false }));
-        gpu.shoot(&mut view, 1, W, H).0
+        gpu.shoot(&mut view, 1, W, H)
     };
+    let still = |n: usize| shot(n).0;
     let a = still(4);
     keep("film-house", &a, W, H);
     keep("screen-house", &screen, W, H);
@@ -128,8 +129,15 @@ fn view3d_images_of_a_film_are_the_same_each_time_and_look_like_the_view() {
     let d = apart(&a, &screen);
     assert!(d < 3.0, "{d}");
     // Many pictures give no other brightness than one.
-    let d = apart(&still(1), &still(16));
-    assert!(d < 2.0, "{d}");
+    let (one, many) = (shot(1), shot(16));
+    let d = apart(&one.0, &many.0);
+    if d >= 2.0 {
+        // Seen once, and never again: the next time the message tells which of the two is off, and what was drawn.
+        keep("film-one-picture", &one.0, W, H);
+        keep("film-many-pictures", &many.0, W, H);
+        let (one_again, many_again) = (apart(&one.0, &still(1)), apart(&many.0, &still(16)));
+        panic!("{d}; off from a second try: one picture {one_again}, 16 pictures {many_again}; {:?}; {:?}", one.1, many.1);
+    }
 }
 
 #[test]

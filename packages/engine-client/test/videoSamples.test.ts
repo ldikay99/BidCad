@@ -94,6 +94,7 @@ describe("the time told for a realistic video", () => {
     "takes with cuts between them": [0, 6, 7, 15].map((i) => [i, CUT, 1]),
     "a cut where it is measured": [0, 10, 11, 12].map((i) => [i, CUT, 1]),
     "a door that moves": [0, 1, 2, 3].map((k) => [8 + k, OPENS, 1]),
+    "a model that is built": Array.from({ length: 13 }, (_, i) => [i + 1, OPENS, i < 12 ? 1 : 2]),
     "a sun that moves slowly": Array.from({ length: 20 }, (_, i) => [i, SUN, i * 0.0025]),
     "a sun that moves in every image": Array.from({ length: 20 }, (_, i) => [i, SUN, i * 0.05]),
   };

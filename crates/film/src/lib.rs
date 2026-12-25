@@ -8,7 +8,8 @@ mod built_in;
 mod jobs;
 #[cfg(feature = "openh264")]
 mod mp4;
-mod opens;
+#[cfg(test)]
+mod opens_tests;
 mod sheet;
 mod shoot;
 mod write;

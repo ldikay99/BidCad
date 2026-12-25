@@ -22,6 +22,13 @@ export interface PackedScene {
   living(): boolean;
   /** It has forms that are stored once for many objects; an older module has none. */
   copies?(): boolean;
+  /**
+   * Of a scene for a film: put what moves where it is at a moment (seconds). First 1 when the light is another, then
+   * for each part of a buffer that is another: which one, where it begins and how many of the bytes of `takeChanges`
+   * go there. Nothing: that cannot be done in place.
+   */
+  at?(time: number): Uint32Array | undefined;
+  takeChanges?(): Uint8Array;
   takeBuffer(which: number): Uint8Array;
 }
 /** One picture (`CardView`). */
@@ -106,6 +113,8 @@ const KERNELS: Kernels[] = [
   { name: "args", which: 4, entries: ["between", "around", "first"], uses: [["counters", RW], ["args", RW]] },
 ];
 
+/** The scene on the card, by the numbers that the module has for its parts. */
+const BUFFERS = ["table", "nodes", "tris", "skins"];
 /** The kernels that know triangles. */
 const WALKERS = ["cells", "trace", "shade"];
 
@@ -132,7 +141,7 @@ export class CardTracer<S extends PackedScene> {
     this.scene = scene;
     this.work = work;
     const { STORAGE, UNIFORM, INDIRECT } = BufferUse;
-    for (const [i, name] of ["table", "nodes", "tris", "skins"].entries()) {
+    for (const [i, name] of BUFFERS.entries()) {
       const bytes = scene.takeBuffer(i);
       if (bytes.byteLength > work.card.maxBinding)
         throw new CardLost("the scene does not fit on the graphics card");
@@ -171,6 +180,24 @@ export class CardTracer<S extends PackedScene> {
       take = Math.max(64, Math.min(most, Math.floor(fits / 64) * 64));
     }
     w.drop("cells");
+  }
+
+  /** Put what moves where the film has it at a moment. */
+  move(time: number): "still" | "moved" | "relit" {
+    const { at, takeChanges } = this.scene;
+    if (!at || !takeChanges) return "still";
+    const told = at.call(this.scene, time);
+    if (!told) throw new CardLost("the light of the film cannot be changed on the graphics card");
+    if (told.length < 4) return "still";
+    const bytes = takeChanges.call(this.scene);
+    let from = 0;
+    for (let i = 1; i + 2 < told.length; i += 3) {
+      const [which = 0, to = 0, size = 0] = told.subarray(i, i + 3);
+      this.work.write(BUFFERS[which] ?? "table", bytes.subarray(from, from + size), to);
+      from += size;
+    }
+    this.forget();
+    return told[0] === 1 ? "relit" : "moved";
   }
 
   /** Forget the light: the scene, its light or the unit of the film are others. */

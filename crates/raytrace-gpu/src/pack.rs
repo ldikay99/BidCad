@@ -1,5 +1,6 @@
 //! A scene in the form the kernels read.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bidcad_doc::Pixels3d;
@@ -8,7 +9,7 @@ use bidcad_raytrace::{Environment, LAMPS_BY_DAY, Lamps, Options};
 use bidcad_scene::pattern::srgb_to_linear;
 use bidcad_scene::{Scene, SceneCamera};
 
-use crate::accel::{Accel, EMISSIVE, MATERIAL, NONE};
+use crate::accel::{Accel, Copied, EMISSIVE, MATERIAL, NONE, Spot};
 use crate::energy;
 use crate::lights::{self, Kind, Lights, surface};
 use crate::material::Mat;
@@ -80,6 +81,74 @@ pub struct Pack {
     words: Vec<(usize, u32)>,
     /// Some material has layers or another property that [`crate::shader`] leaves out otherwise.
     pub living: bool,
+    /// The rows of the table with the frame of each object.
+    frames: Vec<u32>,
+    /// (Object, material) of what glows, to its lamp.
+    glow: BTreeMap<(u32, u32), u32>,
+    /// The light of the cut through what is being built.
+    cut: [f32; 3],
+}
+
+/// What is packed for the light of a moment: the table, and what the kernels are told of it.
+struct Lit {
+    table: Vec<Row>,
+    /// The rows of the cells, and what is behind them.
+    cells: u32,
+    cells_at: u32,
+    at_edges: u32,
+    settings: [f32; SETTINGS],
+    words: Vec<(usize, u32)>,
+    living: bool,
+    frames: Vec<u32>,
+    glow: BTreeMap<(u32, u32), u32>,
+}
+
+/// The sky and the sun of a scene, and how much of their light the lamps give then.
+struct Weather {
+    sky: Sky,
+    sun: Option<crate::sky::Sun>,
+    uniform: bool,
+    level: f32,
+    dim: f32,
+}
+
+impl Weather {
+    fn of(scene: &Scene, o: &Options) -> Weather {
+        let (sky, sun) = match o.environment {
+            Environment::Daylight => Sky::daylight(&scene.settings),
+            Environment::Uniform(c) => (Sky::uniform(V3::from(c.map(|x| if x.is_finite() { x.clamp(0.0, 1e6) } else { 0.0 }))), None),
+        };
+        let uniform = matches!(o.environment, Environment::Uniform(_));
+        let around = [v3(0.8, 0.0, 0.6), v3(-0.8, 0.0, 0.6), v3(0.0, 0.8, 0.6), v3(0.0, -0.8, 0.6)];
+        let level = around.map(|d| sky.radiance(d).lum()).iter().sum::<f32>() / 4.0;
+        let dim = match (o.lamps, uniform) {
+            (Lamps::Balanced, false) => 1.0 - (1.0 - LAMPS_BY_DAY) * (level / DAY_SKY).clamp(0.0, 1.0),
+            _ => 1.0,
+        };
+        Weather { sky, sun, uniform, level, dim }
+    }
+}
+
+/// The materials of a scene, that of the ground last, and as they are at rest: the kernels work out what the moment
+/// changes. `dim`: see [`Weather`].
+fn materials(scene: &Scene, dim: f32) -> (Vec<bidcad_doc::Material3d>, Vec<Mat>) {
+    let mut sources = scene.materials.clone();
+    if sources.is_empty() {
+        sources.push(bidcad_doc::Material3d::default());
+    }
+    sources.push(bidcad_scene::ground::material(scene));
+    let mut mats: Vec<Mat> = sources.iter().map(|m| Mat::new(m, 0.0)).collect();
+    let built = mats.len() - 1;
+    mats.iter_mut().take(built).for_each(|m| m.emission = m.emission * dim);
+    (sources, mats)
+}
+
+/// Bytes of a buffer that are others now: 0 table, 1 nodes, 2 triangles, and where they begin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub buffer: u32,
+    pub at: u32,
+    pub bytes: Vec<u8>,
 }
 
 /// Part of a picture to work on, and with which samples.
@@ -185,11 +254,30 @@ fn is_living(m: &Mat) -> bool {
 fn frame(t: &mut Table, x: Option<&Xf>) -> u32 {
     let at = t.at();
     let Some(x) = x else { return NONE };
-    for (k, usual) in [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)].into_iter().enumerate() {
-        let axis = v3(x.r[0].axis(k), x.r[1].axis(k), x.r[2].axis(k)).unit_or(usual);
-        t.0.push(row(axis, -axis.dot(x.t)));
-    }
+    t.0.extend(axes(x));
     at
+}
+
+fn axes(x: &Xf) -> [Row; 3] {
+    let usual = [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)];
+    std::array::from_fn(|k| {
+        let axis = v3(x.r[0].axis(k), x.r[1].axis(k), x.r[2].axis(k)).unit_or(usual[k]);
+        row(axis, -axis.dot(x.t))
+    })
+}
+
+/// The rows of a copy that say where it is: into the mesh, and back.
+fn ways(c: &Copied) -> [[u32; 4]; 6] {
+    let rows = |x: &Xf| -> [[u32; 4]; 3] {
+        let t: [f32; 3] = x.t.into();
+        std::array::from_fn(|i| row(x.r[i], t[i]).map(f32::to_bits))
+    };
+    let ([a, b, c_], [d, e, f]) = (rows(&c.to_local), rows(&c.to_world));
+    [a, b, c_, d, e, f]
+}
+
+fn bytes_of<const N: usize>(rows: &[[u32; N]]) -> Vec<u8> {
+    rows.iter().flatten().flat_map(|w| w.to_le_bytes()).collect()
 }
 
 /// The pictures of the materials, kept after the triangles so that no other buffer is needed.
@@ -258,52 +346,146 @@ impl Table {
 
 impl Pack {
     /// Only [`Options::environment`], [`Options::lamps`] and the seed-independent parts of the
-    /// options matter here. `most`: triangles the card has room for.
-    pub fn new(scene: &Scene, o: &Options, most: usize) -> Result<Pack, Error> {
+    /// options matter here. `most`: triangles the card has room for. `film`: the nodes that will be moved
+    /// ([`Pack::put`]), in order, where the scene is for a film whose sun may move too ([`Pack::relight`]).
+    pub fn new(scene: &Scene, o: &Options, most: usize, film: Option<&[u32]>) -> Result<Pack, Error> {
         let origin = match scene.bounds {
             Some((a, b)) if reachable(a) && reachable(b) => (a + b) * 0.5,
             _ => Vec3::ZERO,
         };
-        let s = &scene.settings;
-        let (sky, sun) = match o.environment {
-            Environment::Daylight => Sky::daylight(s),
-            Environment::Uniform(c) => (Sky::uniform(V3::from(c.map(|x| if x.is_finite() { x.clamp(0.0, 1e6) } else { 0.0 }))), None),
-        };
-        let uniform = matches!(o.environment, Environment::Uniform(_));
-        let around = [v3(0.8, 0.0, 0.6), v3(-0.8, 0.0, 0.6), v3(0.0, 0.8, 0.6), v3(0.0, -0.8, 0.6)];
-        let sky_level = around.map(|d| sky.radiance(d).lum()).iter().sum::<f32>() / 4.0;
-        let dim = match (o.lamps, uniform) {
-            (Lamps::Balanced, false) => 1.0 - (1.0 - LAMPS_BY_DAY) * (sky_level / DAY_SKY).clamp(0.0, 1.0),
-            _ => 1.0,
-        };
-        let mut sources = scene.materials.clone();
-        if sources.is_empty() {
-            sources.push(bidcad_doc::Material3d::default());
-        }
-        sources.push(bidcad_scene::ground::material(scene));
-        // At rest: the kernels work out what the moment changes.
-        let mut mats: Vec<Mat> = sources.iter().map(|m| Mat::new(m, 0.0)).collect();
+        let weather = Weather::of(scene, o);
+        let (sources, mats) = materials(scene, weather.dim);
         let built = mats.len() - 1;
-        mats.iter_mut().take(built).for_each(|m| m.emission = m.emission * dim);
-        let accel = Accel::build(scene, &mats[..built], origin, most).ok_or(Error::TooLarge(most))?;
+        let accel = Accel::build(scene, &mats[..built], origin, most, film.unwrap_or(&[])).ok_or(Error::TooLarge(most))?;
+        let pictures = Pictures::new(&mats, accel.tris.len(), most);
+        let lit = Lit::new(scene, &weather, (&sources, &mats), &accel, origin, &pictures, film.is_some());
+
+        let words = |v: V3, w: u32| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits(), w];
+        let mut tris: Vec<[u32; 4]> =
+            accel.tris.iter().zip(&accel.skins).flat_map(|(t, s)| [words(t.v0, t.mat), words(t.e1, 0), words(t.e2, s.object)]).collect();
+        // Behind the triangles, the copies (`shaders/copies.wgsl`).
+        let cut = cut_light(weather.dim);
+        accel.copies.iter().for_each(|c| copied(c, &lit.frames, &lit.glow, cut, &mut tris));
+        let skins = accel
+            .tris
+            .iter()
+            .zip(&accel.skins)
+            .map(|(t, s)| {
+                let lamp = if t.mat & EMISSIVE != 0 { lit.glow.get(&(s.object, t.mat & MATERIAL)).copied().unwrap_or(NONE) } else { NONE };
+                let [a, b, c] = s.uvs.map(|p| p.map(f32::to_bits));
+                let n = s.normals.map(pack_dir);
+                let edge = if s.edge == NONE { NONE } else { lit.at_edges + s.edge * 3 };
+                let frame = lit.frames.get(s.object as usize).copied().unwrap_or(NONE);
+                join([[n[0], n[1], n[2], lamp], [a[0], a[1], b[0], b[1]], [c[0], c[1], frame, edge]])
+            })
+            .chain(pictures.rows())
+            .collect();
+        Ok(Pack {
+            table: lit.table,
+            nodes: accel.tree.nodes.clone(),
+            tris,
+            skins,
+            cells: lit.cells,
+            cells_at: lit.cells_at,
+            origin,
+            accel,
+            settings: lit.settings,
+            words: lit.words,
+            living: lit.living,
+            frames: lit.frames,
+            glow: lit.glow,
+            cut,
+        })
+    }
+
+    /// The light of another moment for a scene packed for a film, of which nothing but the settings is another:
+    /// what the card has to be told. What was found of the cells stays. `None`: that cannot be, pack it anew.
+    pub fn relight(&mut self, scene: &Scene, o: &Options, most: usize) -> Option<Vec<Change>> {
+        let weather = Weather::of(scene, o);
+        let (sources, mats) = materials(scene, weather.dim);
+        let pictures = Pictures::new(&mats, self.accel.tris.len(), most);
+        let lit = Lit::new(scene, &weather, (&sources, &mats), &self.accel, self.origin, &pictures, true);
+        if (lit.cells, lit.cells_at, lit.living) != (self.cells, self.cells_at, self.living) || lit.frames != self.frames || lit.glow != self.glow {
+            return None;
+        }
+        let bits = |rows: &[Row]| bytes_of(&rows.iter().map(|r| r.map(f32::to_bits)).collect::<Vec<_>>());
+        let (from, to) = (lit.cells_at as usize, lit.cells_at as usize + lit.cells as usize * CELL_ROWS);
+        let out = vec![
+            Change { buffer: 0, at: 0, bytes: bits(lit.table.get(..from)?) },
+            Change { buffer: 0, at: u32::try_from(to * 16).ok()?, bytes: bits(lit.table.get(to..)?) },
+        ];
+        (self.settings, self.words, self.cut) = (lit.settings, lit.words, cut_light(weather.dim));
+        Some(out)
+    }
+
+    /// Put objects that may be moved somewhere else: what the card has to be told. Lamps and windows stay where they
+    /// were.
+    pub fn put(&mut self, spots: &[Spot]) -> Vec<Change> {
+        let Some((from, to)) = self.accel.put(spots, self.origin) else { return Vec::new() };
+        let room = self.accel.tree.nodes.get(..self.accel.loose.room).unwrap_or(&[]);
+        let mut out = vec![Change { buffer: 1, at: 0, bytes: bytes_of(room) }];
+        let own = self.accel.copies.get(from..=to).unwrap_or(&[]);
+        let mut rows = Vec::new();
+        own.iter().for_each(|c| copied(c, &self.frames, &self.glow, self.cut, &mut rows));
+        out.extend(own.first().map(|c| Change { buffer: 2, at: c.at * 16, bytes: bytes_of(&rows) }));
+        // Their directions, where layers lie on them: rows that follow each other are told together.
+        for c in own {
+            let Some(at) = self.frames.get(c.object as usize).filter(|f| **f != NONE).map(|f| f * 16) else { continue };
+            let bytes = bytes_of(&axes(&c.to_world).map(|r| r.map(f32::to_bits)));
+            match out.last_mut().filter(|l| l.buffer == 0 && l.at + l.bytes.len() as u32 == at) {
+                Some(l) => l.bytes.extend(bytes),
+                None => out.push(Change { buffer: 0, at, bytes }),
+            }
+        }
+        out
+    }
+}
+
+/// The light of a cut, as that of every other material.
+fn cut_light(dim: f32) -> [f32; 3] {
+    (Mat::new(&bidcad_scene::tour::cut_material(), 0.0).emission * dim).into()
+}
+
+/// The rows of a copy.
+fn copied(c: &Copied, frames: &[u32], glow: &BTreeMap<(u32, u32), u32>, cut: [f32; 3], out: &mut Vec<[u32; 4]>) {
+    out.extend(ways(c));
+    out.push([c.root, frames.get(c.object as usize).copied().unwrap_or(NONE), c.larger.to_bits(), c.object]);
+    out.push([c.top, cut[0], cut[1], cut[2]].map(f32::to_bits));
+    out.extend(c.parts.iter().map(|m| [*m, glow.get(&(c.object, *m)).copied().unwrap_or(NONE), 0, 0]));
+}
+
+impl Lit {
+    /// `film`: what may be there in another light is packed too, so that everything keeps its place.
+    fn new(
+        scene: &Scene,
+        weather: &Weather,
+        (sources, mats): (&[bidcad_doc::Material3d], &[Mat]),
+        accel: &Accel,
+        origin: Vec3,
+        pictures: &Pictures,
+        film: bool,
+    ) -> Lit {
+        let s = &scene.settings;
+        let Weather { sky, sun, uniform, level: sky_level, dim } = weather;
+        let (uniform, sky_level) = (*uniform, *sky_level);
+        let built = mats.len() - 1;
         let has_ground = s.ground && s.ground_level.is_finite();
-        let lights = lights::lights(scene, &accel, &mats[..built], origin, sun, dim);
+        let mut lights = lights::lights(scene, accel, &mats[..built], origin, *sun, *dim);
         // At night there is nothing to look for in the windows.
-        let day = sky.radiance(v3(0.0, 0.0, 1.0)).lum() > 0.004 || lights.lamps.is_empty();
-        let panes = if day { windows::panes(&accel) } else { Vec::new() };
-        let outlooks = windows::outlooks(&panes, &accel);
+        let day = film || sky.radiance(v3(0.0, 0.0, 1.0)).lum() > 0.004 || lights.lamps.is_empty();
+        let panes = if day { windows::panes(accel) } else { Vec::new() };
+        let outlooks = windows::outlooks(&panes, accel);
 
         let mut t = Table(Vec::new());
         let mut w = Words([0.0; SETTINGS], Vec::new());
         let mut layers_at = Vec::with_capacity(mats.len());
-        let pictures = Pictures::new(&mats, accel.tris.len(), most);
-        for m in &mats {
+        for m in mats {
             layers_at.push(t.at());
             let (at, width, height) = m.layers.picture().map_or((0, 1, 1), |p| pictures.find(p));
             t.0.extend(m.layers.iter().flat_map(|l| l.image_at(at, width, height)));
         }
         let at_materials = t.at();
-        mats.iter().zip(&sources).zip(&layers_at).for_each(|((m, s), l)| t.0.extend(material(m, s, *l)));
+        mats.iter().zip(sources).zip(&layers_at).for_each(|((m, s), l)| t.0.extend(material(m, s, *l)));
         let living = mats.iter().any(is_living);
         // Where layers lie on an object: its directions, and its foot along them.
         let frames: Vec<u32> = accel.objects.iter().map(|o| if living { frame(&mut t, o.to_world.as_ref()) } else { NONE }).collect();
@@ -346,6 +528,9 @@ impl Pack {
         for s in &lights.suns {
             t.0.extend([row(s.dir, s.cone), row(s.irradiance, 0.0)]);
         }
+        if film && sun.is_none() {
+            t.0.extend([[0.0; 4]; 2]);
+        }
 
         let cells_at = t.at();
         let grid = match scene.bounds {
@@ -372,36 +557,11 @@ impl Pack {
         let level = if s.ground_level.is_finite() { s.ground_level } else { 0.0 };
         w.set(17, row(V3::from(bidcad_scene::layer::world(scene, [origin.x, origin.y, origin.z])), (level - origin.z) as f32));
 
-        let words = |v: V3, w: u32| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits(), w];
-        let lamp = |object: u32, mat: u32| lights.glow.get(&(object, mat)).copied().unwrap_or(NONE);
-        let frame_of = |object: u32| frames.get(object as usize).copied().unwrap_or(NONE);
-        let mut tris: Vec<[u32; 4]> =
-            accel.tris.iter().zip(&accel.skins).flat_map(|(t, s)| [words(t.v0, t.mat), words(t.e1, 0), words(t.e2, s.object)]).collect();
-        // Behind the triangles, the copies (`shaders/copies.wgsl`).
-        for c in &accel.copies {
-            for x in [&c.to_local, &c.to_world] {
-                let t: [f32; 3] = x.t.into();
-                tris.extend(x.r.iter().zip(t).map(|(r, t)| words(*r, t.to_bits())));
-            }
-            tris.push([c.root, frame_of(c.object), c.larger.to_bits(), c.object]);
-            tris.extend(c.parts.iter().map(|m| [*m, lamp(c.object, *m), 0, 0]));
-        }
-        let skins = accel
-            .tris
-            .iter()
-            .zip(&accel.skins)
-            .map(|(t, s)| {
-                let lamp = if t.mat & EMISSIVE != 0 { lamp(s.object, t.mat & MATERIAL) } else { NONE };
-                let [a, b, c] = s.uvs.map(|p| p.map(f32::to_bits));
-                let n = s.normals.map(pack_dir);
-                let edge = if s.edge == NONE { NONE } else { at_edges + s.edge * 3 };
-                join([[n[0], n[1], n[2], lamp], [a[0], a[1], b[0], b[1]], [c[0], c[1], frame_of(s.object), edge]])
-            })
-            .chain(pictures.rows())
-            .collect();
-        Ok(Pack { table: t.0, nodes: accel.tree.nodes.clone(), tris, skins, cells, cells_at, origin, accel, settings: w.0, words: w.1, living })
+        Lit { table: t.0, cells, cells_at, at_edges, settings: w.0, words: w.1, living, frames, glow: std::mem::take(&mut lights.glow) }
     }
+}
 
+impl Pack {
     pub fn lens(&self, c: &SceneCamera, width: u32, height: u32) -> Result<Lens, Error> {
         Lens::new(c, width, height, self.origin).ok_or(Error::Camera)
     }

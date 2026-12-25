@@ -178,14 +178,26 @@ pub fn overture(o: &Overture, next: &Motion, from: f64, solids: &Solids) -> Vec<
     ROUND.into_iter().map(make).map(|s| (touches(&s), s)).min_by_key(|s| s.0).map(|s| s.1).unwrap_or_default()
 }
 
-/// The rest of a journey from a moment on, as stops about half a second apart.
+/// The rest of a journey from a moment on, as stops about half a second apart, with its cuts.
 pub fn goes_on(m: &Motion, from: f64) -> Vec<TourStop3d> {
     const KEY: f64 = 0.5;
     const MOST: usize = 400;
-    let long = (m.duration() - from).max(0.1);
-    let keys = ((long / KEY).round() as usize).clamp(1, MOST);
-    let each = long / keys as f64;
-    (0..=keys).map(|k| TourStop3d { seconds: if k == keys { 1.0 } else { each }, ..stop_at(&m.at(from + each * k as f64)) }).collect()
+    let mut out: Vec<TourStop3d> = Vec::new();
+    for s in m.shots().iter().filter(|s| s.to > from || s.to >= m.duration()) {
+        let begin = s.from.max(from);
+        let long = (s.to - begin).max(0.1);
+        let keys = ((long / KEY).round() as usize).clamp(1, MOST);
+        let each = long / keys as f64;
+        // At the moment of a cut the next shot shows already.
+        let last = if s.to < m.duration() { s.to - 1e-6 } else { s.to };
+        let cut = !out.is_empty();
+        out.extend((0..=keys).map(|k| TourStop3d {
+            seconds: if k == keys { 1.0 } else { each },
+            cut: cut && k == 0,
+            ..stop_at(&m.at((begin + each * k as f64).min(last)))
+        }));
+    }
+    out
 }
 
 #[cfg(test)]

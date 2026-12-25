@@ -125,7 +125,9 @@ pub struct Film3dParams {
     pub shape: f64,
 }
 
-/// Numbers `view3d.film` answers for each image.
+/// Numbers `view3d.film` answers for each image. The last one says what moves: 0 nothing, 1 doors or anything else that
+/// is not where it was in the image before, 2 the same, and from here on all of the model stands (a scene made for
+/// the images before has more in it than is needed now).
 pub const FILM_NUMBERS: usize = 15;
 
 /// The answer to `view3d.film`. Its `bytes` are `numbers` little-endian doubles for each image: the eye (x, y,

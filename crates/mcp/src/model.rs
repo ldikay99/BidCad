@@ -413,8 +413,8 @@ pub fn definitions() -> Vec<Value> {
             "model_video",
             "Make a video",
             "Make an MP4 video of a camera tour of the model and save it to `path`. First make the tour with execute: \
-             model3d.tour.flight (one take that flows, as a drone films: from outside through the house and out again), model3d.tour.build (one take in which \
-             the plan is drawn with light and the model builds itself, then that flight), model3d.tour.film (a film of the building with cuts from shot to shot), model3d.tour.rooms (one walk through the \
+             model3d.tour.flight (one take that flows, as a drone films: from outside through the house and out again), model3d.tour.build (the plan \
+             is drawn with light, the model builds itself, then a flight that ends with the whole building), model3d.tour.film (a film of the building with cuts from shot to shot), model3d.tour.rooms (one walk through the \
              rooms), model3d.tour.orbit (once around it) or model3d.tour.new (your own stops). quality: draft (720p, plain \
              colours, seconds: to see the way of the camera), fast (default: 1080p with colours, materials and shadows: for \
              most videos) or high (all that the 3D view shows). {\"estimate\": true} instead of `path` says how long each \

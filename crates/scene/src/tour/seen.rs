@@ -26,7 +26,8 @@ const NEAR: f64 = 1.3;
 /// Height of a picture over its width.
 const TALL: f64 = 9.0 / 16.0;
 /// Between two looks around, across and up, radians.
-const CELL: f64 = TAU / 60.0;
+const CELL: f64 = TAU / AROUND as f64;
+const AROUND: usize = 60;
 /// The lowest look around and how many there are above it.
 const LOW: f64 = -45.0 / 360.0 * TAU;
 const ROWS: usize = 12;
@@ -168,16 +169,16 @@ impl<'a> Worth<'a> {
     /// What there is around a place, for looks from `from` over `by` and as far as a picture reaches.
     fn around(&self, eye: Vec3, from: f64, by: f64) -> Vec<Option<[f64; ROWS]>> {
         let inside = self.of_house(eye);
-        let mut out = vec![None; (TAU / CELL).round() as usize];
+        let mut out = vec![None; AROUND];
         let (first, last) = (from.min(from + by) - 0.9, from.max(from + by) + 0.9);
         let round = out.len().max(1) as i64;
+        let rows: [(f64, f64); ROWS] = std::array::from_fn(|j| (LOW + j as f64 * CELL).sin_cos());
         for a in ((first / CELL).floor() as i64..=(last / CELL).ceil() as i64).take(out.len()) {
             if let Some(c) = out.get_mut(a.rem_euclid(round) as usize) {
                 let level = heading(a as f64 * CELL);
                 let mut row = [0.0; ROWS];
-                for (j, v) in row.iter_mut().enumerate() {
-                    let e = LOW + j as f64 * CELL;
-                    *v = self.of(eye, level * e.cos() + Vec3::Z * e.sin(), inside);
+                for (v, (up, along)) in row.iter_mut().zip(rows) {
+                    *v = self.of(eye, level * along + Vec3::Z * up, inside);
                 }
                 *c = Some(row);
             }
@@ -187,25 +188,34 @@ impl<'a> Worth<'a> {
 
     /// Turn by `by` radians while the camera passes these places, `dt` seconds apart, no faster than
     /// it has to nor than `fast` radians a second if that is enough, so that there is always as much
-    /// to see as can be: it stays with what is worth it and goes on where there is nothing.
-    pub fn turning(&self, places: &[Vec3], dt: f64, (from, by): (f64, f64), wide: f64, fast: f64) -> Turned {
+    /// to see as can be: it stays with what is worth it and goes on where there is nothing. `None` when its pictures
+    /// cannot be better than `least`.
+    pub fn turning(&self, places: &[Vec3], dt: f64, (from, by): (f64, f64), wide: f64, fast: f64, least: f64) -> Option<Turned> {
         let n = places.len();
         let steps = ((by.abs() / FINE).round() as usize).clamp(1, 240);
         let each = by / steps as f64;
         if n < 4 {
             let turn = (0..n).map(|i| by * i as f64 / n.saturating_sub(1).max(1) as f64).collect();
-            return Turned { turn, tilt: vec![TILTS[0]; n], value: 0.0 };
+            return Some(Turned { turn, tilt: vec![TILTS[0]; n], value: 0.0 });
         }
         // It rests for the last step.
         let most = ((fast * dt / each.abs().max(1e-6)) as usize).max(steps.div_ceil(n - 3)).clamp(1, 24);
+        let pictures: Vec<Vec<Column>> = (0..=steps).map(|j| columns(AROUND, from + each * j as f64, wide)).collect();
         // How good each look from each place is, and how far down.
-        let looks: Vec<Vec<(f64, f64)>> = places
-            .iter()
-            .map(|eye| {
-                let all = self.around(*eye, from, by);
-                (0..=steps).map(|j| best_tilt(&all, from + each * j as f64, wide)).collect()
-            })
-            .collect();
+        let mut looks: Vec<Vec<(f64, f64)>> = Vec::with_capacity(n);
+        // As good as it can be with what is known: a picture is worth 1 at most.
+        let mut can = n as f64;
+        for (i, eye) in places.iter().enumerate() {
+            let all = self.around(*eye, from, by);
+            let look: Vec<(f64, f64)> = pictures.iter().map(|p| best_tilt(&all, p)).collect();
+            // It can be turned only so far here, and has to be able to come to the end.
+            let turned = steps.saturating_sub((n - 1 - i) * most)..=(i * most).min(steps);
+            can += look.get(turned).unwrap_or_default().iter().map(|l| l.0).fold(f64::NEG_INFINITY, f64::max).min(1.0) - 1.0;
+            if can < least * n as f64 - 1e-9 {
+                return None;
+            }
+            looks.push(look);
+        }
         let at = |i: usize, j: usize| looks.get(i).and_then(|l| l.get(j)).copied().unwrap_or((0.0, 0.0));
         // The best way to be turned by `j` after a step of `m`, and the step before it.
         let wide_row = most + 1;
@@ -249,32 +259,50 @@ impl<'a> Worth<'a> {
             path.push(j);
         }
         path.reverse();
-        Turned {
+        Some(Turned {
             tilt: path.iter().enumerate().map(|(i, j)| at(i, *j).1).collect(),
             turn: path.iter().map(|j| each * *j as f64).collect(),
             value: if value.is_finite() { value / n as f64 } else { -1.0 },
-        }
+        })
     }
 }
 
-/// How good the best picture in a direction is, and how far down it looks.
-fn best_tilt(all: &[Option<[f64; ROWS]>], azimuth: f64, wide: f64) -> (f64, f64) {
+/// One column of the looks around as a part of a picture.
+struct Column {
+    /// Its place among the looks.
+    at: usize,
+    /// How much of the picture it is: at the edges more than in the sky around.
+    part: f64,
+    /// Which of its rows are in the picture, for each of [`TILTS`].
+    rows: [[bool; TILTS.len()]; ROWS],
+}
+
+/// The columns of `round` looks around that are in a picture in a direction: the same for every place.
+fn columns(round: usize, azimuth: f64, wide: f64) -> Vec<Column> {
     let reach = (wide.atan() / CELL).ceil() as i64;
     let middle = (azimuth / CELL).round() as i64;
-    let mut sums = [(0.0, 0.0); TILTS.len()];
+    let mut out = Vec::new();
     for x in -reach..=reach {
         let a = (middle + x) as f64 * CELL - azimuth;
-        let Some(Some(column)) = all.get((middle + x).rem_euclid(all.len().max(1) as i64) as usize) else { continue };
-        if a.cos() < 0.2 || a.tan().abs() > wide {
+        let c = a.cos();
+        if c < 0.2 || a.tan().abs() > wide {
             continue;
         }
-        for (j, v) in column.iter().enumerate() {
-            let e = LOW + j as f64 * CELL;
-            for (s, tilt) in sums.iter_mut().zip(TILTS) {
-                if (e - tilt).tan().abs() / a.cos() <= wide * TALL {
-                    // Of the picture, not of the sky around: its edges are larger.
-                    let part = 1.0 / (a.cos() * a.cos() * a.cos());
-                    *s = (s.0 + v * part, s.1 + part);
+        let row = |j: usize| TILTS.map(|tilt| (LOW + j as f64 * CELL - tilt).tan().abs() / c <= wide * TALL);
+        out.push(Column { at: (middle + x).rem_euclid(round.max(1) as i64) as usize, part: 1.0 / (c * c * c), rows: std::array::from_fn(row) });
+    }
+    out
+}
+
+/// How good the best picture of these columns is, and how far down it looks.
+fn best_tilt(all: &[Option<[f64; ROWS]>], columns: &[Column]) -> (f64, f64) {
+    let mut sums = [(0.0, 0.0); TILTS.len()];
+    for k in columns {
+        let Some(Some(column)) = all.get(k.at) else { continue };
+        for (v, rows) in column.iter().zip(&k.rows) {
+            for (s, seen) in sums.iter_mut().zip(rows) {
+                if *seen {
+                    *s = (s.0 + v * k.part, s.1 + k.part);
                 }
             }
         }
