@@ -184,7 +184,7 @@ async function open(m: CardRequest & { type: "open" }): Promise<void> {
   await Promise.all([...tasks.values()].map((t) => t.over));
   try {
     if (studio) {
-      if (await studio.retake(new Uint8Array(m.scene))) {
+      if (!m.tracks && (await studio.retake(new Uint8Array(m.scene)))) {
         post({ type: "open", card: studio.card.name });
         return;
       }
@@ -196,6 +196,8 @@ async function open(m: CardRequest & { type: "open" }): Promise<void> {
     studio = await Studio.open(
       { CardScene, CardView, FinishPlan, finishRecipe, kernelSource } as unknown as TraceModule,
       new Uint8Array(m.scene),
+      undefined,
+      m.tracks,
     );
   } catch (e) {
     if (e instanceof WebAssembly.RuntimeError) throw e;

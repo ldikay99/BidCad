@@ -177,6 +177,13 @@ impl Tracks {
         Stage { plan: self.value(Track3d::PLAN, time).unwrap_or(0.0), build: self.value(Track3d::BUILD, time).unwrap_or(1.0) }
     }
 
+    /// From when on all of the model stands, to the end; `None` for a tour that does not build it to the end.
+    pub fn built_from(&self) -> Option<f64> {
+        let keys = &self.list.iter().find(|c| c.name == Track3d::BUILD)?.keys;
+        let built = keys.iter().rev().take_while(|k| k.value >= 1.0).last()?;
+        Some(if keys.first().is_some_and(|k| k.value >= 1.0 && k.time >= built.time) { 0.0 } else { built.time })
+    }
+
     /// Whether anything opens or closes in it.
     pub fn opens(&self) -> bool {
         self.list.iter().any(|c| c.opens.is_some())

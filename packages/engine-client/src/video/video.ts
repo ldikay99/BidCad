@@ -149,27 +149,15 @@ const RECENT = 40;
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The sun is taken to be where it was until it has moved this far, radians (a third of a degree). */
-const SUN_STEP = 0.006;
-
-/** The sun or a door is not where it was for the light `was`: the scene must be opened anew. */
-function isOther(was: ReturnType<typeof lightAt>, now: ReturnType<typeof lightAt>): boolean {
-  const turned = Math.max(Math.abs(now.altitude - was.altitude), Math.abs(now.azimuth - was.azimuth));
-  return now.opens || turned > SUN_STEP;
-}
-
 /**
- * What comes before each image of a realistic video: `cut` for the first one of a take, `opened` where the scene is
- * opened anew.
+ * What comes before each image of a realistic video on the card: `cut` for the first one of a take, `opened` where the
+ * scene is opened anew. What moves, and the sun, are put in place while the scene stays.
  */
 function breaksOf(poses: Float64Array, frames: number): ("" | "cut" | "opened")[] {
-  let was = lightAt(poses, 0);
   return Array.from({ length: frames }, (_, i) => {
-    const now = lightAt(poses, i);
-    const other = isOther(was, now);
-    if (other) was = now;
-    if (other && i > 0) return "opened";
-    return i === 0 || now.cut ? "cut" : "";
+    const { cut, built } = lightAt(poses, i);
+    if (built && i > 0) return "opened";
+    return i === 0 || cut ? "cut" : "";
   });
 }
 
@@ -258,8 +246,12 @@ export class Tracer {
   #closed = false;
   /** Images go to the card in their order. */
   #turn: Promise<void> = Promise.resolve();
-  /** The light of the scene on the card. */
+  /** The light of the scene on the card when it was opened. */
   #light = lightAt(new Float64Array(FILM_NUMBERS), 0);
+  /** The first image in which all of a model that is built stands: its scene is another. */
+  readonly #built: number;
+  /** The scene on the card is that of the images from there on. */
+  #whole = false;
   device = "";
 
   /** Only the time of its images counts. */
@@ -271,11 +263,12 @@ export class Tracer {
     this.#o = o;
     this.#p = p;
     this.#poses = new Float64Array(p.poses);
+    this.#built = breaksOf(this.#poses, p.file.frames).indexOf("opened");
   }
 
   /** How many images may be asked for at once. */
   get ahead(): number {
-    return this.#stage && !this.#p.file.sunMoves && !this.#p.file.opens ? AHEAD : 1;
+    return this.#stage ? AHEAD : 1;
   }
 
   /** How many times an image is made that has none before it to help. */
@@ -295,27 +288,29 @@ export class Tracer {
     await this.#onProcessor();
   }
 
-  async #scene(i = 0) {
+  /** The scene of image `i`; `film`: with all that moves from there on, and how it does. */
+  async #scene(i: number, film: boolean) {
     const { width, height } = this.#p.size;
     this.#light = lightAt(this.#poses, i);
     const reply = await this.#engine.ext("view3d.scene", {
       hidden: true,
       moment: { tour: this.#o.tour, time: i / this.#p.fps },
       shape: width / height,
+      ...(film ? { film } : {}),
     });
     if (!reply.bytes) throw new VideoError("crashed", "The engine sent no scene.");
     this.#samples = Math.max(1, Math.round(this.#o.samples ?? reply.value.samples));
     this.#grade = this.#o.grade ?? reply.value.grade;
-    return reply.bytes;
+    return { scene: reply.bytes, tracks: reply.value.tracks };
   }
 
   async #onCard(): Promise<void> {
     // Loaded with the first realistic video only.
     const { CardStage: Stage } = await import("../card/stage.ts");
-    const scene = await this.#scene();
+    const { scene, tracks } = await this.#scene(0, true);
     const stage = this.#o.keep
-      ? await this.#o.keep.take(scene, this.#o.card)
-      : await Stage.open(scene, this.#o.card);
+      ? await this.#o.keep.take(scene, this.#o.card, tracks)
+      : await Stage.open(scene, this.#o.card, tracks);
     this.#stage = stage;
     if (this.#closed) this.close();
     stage.cut();
@@ -323,18 +318,23 @@ export class Tracer {
   }
 
   async #onProcessor(): Promise<void> {
-    await this.#scene();
+    await this.#scene(0, false);
     this.device = "";
   }
 
-  /** Take the next shot, or the scene with its new sun, to the card once the images before are done. */
+  /** Take the next shot, or the scene without what built it, to the card once the images before are done. */
   async #before(stage: CardStage, i: number): Promise<void> {
-    const now = lightAt(this.#poses, i);
-    const moved = isOther(this.#light, now);
-    if (i > 0 && !now.cut && !moved) return;
+    const { cut } = lightAt(this.#poses, i);
+    const whole = this.#built >= 0 && i >= this.#built;
+    const other = whole !== this.#whole;
+    if (i > 0 && !cut && !other) return;
     await Promise.allSettled([...this.#tasks.values()].map((t) => t.result));
-    if (moved) await stage.load(await this.#scene(i));
-    if (now.cut) stage.cut();
+    if (other) {
+      const { scene, tracks } = await this.#scene(i, true);
+      await stage.load(scene, tracks);
+      this.#whole = whole;
+    }
+    if (cut) stage.cut();
   }
 
   /** Give image `i` to the card, after the one before it. */
@@ -462,21 +462,18 @@ const LONG = 2500;
  * help, and tells its time: it is much the same all over a tour. `kept`: the card keeps its scene for the video.
  */
 async function cardCost(
-  poses: Float64Array,
   breaks: readonly string[],
   times: number,
   kept: boolean,
   make: (i: number) => Promise<number>,
 ): Promise<{ frameMs: number; startMs: number }> {
   const opened = breaks.indexOf("opened");
-  // Gets the card ready. In a tour that moves doors or the sun it opens the scene for the second time: the first
-  // time also took what is loaded and built only once.
+  // Gets the card ready. In a tour that builds the model it opens the scene for the second time: the first time also
+  // took what is loaded and built only once.
   const first = await make(Math.max(0, opened));
-  // While a door moves every image does so, but not the one before; the sun is now where it is.
-  const after = opened > 0 && lightAt(poses, opened).opens ? opened - 1 : opened;
   const all: number[] = [];
   for (let k = 0, spent = 0; k < TIMED && spent < LONG; k++) {
-    const ms = await make(opened < 0 ? Math.floor(((k + 0.5) * breaks.length) / TIMED) : after);
+    const ms = await make(opened < 0 ? Math.floor(((k + 0.5) * breaks.length) / TIMED) : opened);
     all.push(ms);
     spent += ms;
   }
@@ -484,7 +481,7 @@ async function cardCost(
   const sceneMs = opened < 0 ? 0 : Math.max(0, first - frameMs);
   const alone = breaks.filter((b) => b !== "").length;
   // The scene that is kept is now not that of the first image.
-  const anew = breaks.filter((b) => b === "opened").length + (kept ? 1 : 0);
+  const anew = opened < 0 ? 0 : breaks.filter((b) => b === "opened").length + (kept ? 1 : 0);
   return { frameMs, startMs: frameMs * (times - 1) * alone + sceneMs * anew };
 }
 
@@ -529,8 +526,7 @@ export async function measureVideo(engine: RenderSource, o: VideoOptions): Promi
       if (tracer.device === "") other = ms;
       return ms;
     };
-    const card =
-      tracer.device !== "" ? await cardCost(poses, breaks, tracer.times, !!o.keep, makeOnCard) : null;
+    const card = tracer.device !== "" ? await cardCost(breaks, tracer.times, !!o.keep, makeOnCard) : null;
     const frameMs = other ?? card?.frameMs ?? (await make(Math.floor(frames / 2)));
     const startMs = openMs + (other === null ? (card?.startMs ?? 0) : 0);
     return { frames, seconds, frameMs, startMs, totalMs: startMs + frameMs * frames, device: tracer.device };

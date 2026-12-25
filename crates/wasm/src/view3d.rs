@@ -992,10 +992,11 @@ impl Host3d {
         if let Some((_, t)) = of_tour.as_ref().filter(|(_, t)| t.builds())
             && let Some(d) = self.shown.as_ref().map(|k| &k.doc)
         {
-            if !q.film.unwrap_or(false) {
+            let film = q.film.unwrap_or(false);
+            if !film {
                 // Nothing of it may be there yet: then the picture is of the ground and the sky.
                 bidcad_scene::tour::built(d, &mut scene, t.stage(time));
-            } else if t.draws_plan() {
+            } else if t.draws_plan() && t.built_from().is_none_or(|from| time < from) {
                 bidcad_scene::tour::draw_plan(d, &mut scene);
             }
         }
@@ -1066,6 +1067,10 @@ impl Host3d {
         scene.time = q.moment.as_ref().map_or(self.view.time(), |m| m.time);
         let bytes = bidcad_raytrace::scene_to_bytes(&scene);
         let set = &scene.settings;
+        let tracks = match (&q.moment, self.document()) {
+            (Some(at), Some(d)) if q.film.unwrap_or(false) => crate::tour3d::film_tracks(d, at)?,
+            _ => String::new(),
+        };
         let file = p::Scene3dFile {
             byte_length: map::to_u32(bytes.len()),
             camera: name,
@@ -1074,6 +1079,7 @@ impl Host3d {
             samples: set.samples,
             triangles,
             grade: set.grade.text(),
+            tracks,
             view,
         };
         Ok((file, bytes))

@@ -6,13 +6,16 @@ const AZIMUTH = 3;
 /** The place of the number that says whether a shot begins. */
 export const CUT = 13;
 
-/** Exposure (stops), sun (altitude and azimuth), whether a shot begins and whether a door moved, of image `i`. */
+/**
+ * Exposure (stops), sun (altitude and azimuth), whether a shot begins, whether a door or anything else moved, and whether all
+ * of a model that was being built stands from here on, of image `i`.
+ */
 export function lightAt(poses: Float64Array, i: number) {
   const [stops = 0, altitude = 0, azimuth = 0, cut = 0, opens = 0] = poses.subarray(
     i * FILM_NUMBERS + 10,
     (i + 1) * FILM_NUMBERS,
   );
-  return { stops, altitude, azimuth, cut: cut > 0.5, opens: opens > 0.5 };
+  return { stops, altitude, azimuth, cut: cut > 0.5, opens: opens > 0.5, built: opens > 1.5 };
 }
 
 /**

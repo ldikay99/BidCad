@@ -121,24 +121,26 @@ export class CardStage {
    * Take a scene (the bytes of the engine's `view3d.scene`) to the card. Rejects with `CardUnavailable` or
    * `CardRefused`.
    */
-  static async open(scene: ArrayBuffer, options: CardStageOptions = {}): Promise<CardStage> {
+  static async open(scene: ArrayBuffer, options: CardStageOptions = {}, tracks = ""): Promise<CardStage> {
     const s = new CardStage(options);
-    await s.load(scene);
+    await s.load(scene, tracks);
     return s;
   }
 
   /**
    * Put a scene in place of the one on the card; rejects as `open` does, and the stage is then gone. When only
-   * its cameras differ, the worker keeps what is there and this takes a moment.
+   * its cameras differ, the worker keeps what is there and this takes a moment. `tracks`: those of the tour (JSON) for a
+   * film in which something moves; its frames have that where it is at their `time`.
    */
-  load(scene: ArrayBuffer): Promise<void> {
+  load(scene: ArrayBuffer, tracks = ""): Promise<void> {
     return new Promise((resolve, reject) => {
       if (this.#dead) {
         reject(this.#dead);
         return;
       }
       this.#opening = { resolve, reject };
-      this.#send({ type: "open", scene, ...(this.#wasmUrl ? { wasmUrl: this.#wasmUrl } : {}) }, [scene]);
+      const more = { ...(tracks ? { tracks } : {}), ...(this.#wasmUrl ? { wasmUrl: this.#wasmUrl } : {}) };
+      this.#send({ type: "open", scene, ...more }, [scene]);
     });
   }
 

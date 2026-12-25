@@ -557,6 +557,7 @@ impl Host3d {
             let stands: Vec<Option<Vec<f64>>> = things.iter().map(|(h, m)| tracks.shares(*h, m, time)).collect();
             let now = tracks.stage(time);
             let moved = i > 0 && (stands != stood || now != stage);
+            let stands_now = i > 0 && tracks.built_from().is_some_and(|t| t <= time && time - 1.0 / q.fps < t);
             (stood, stage) = (stands, now);
             let numbers: [f64; p::FILM_NUMBERS] = [
                 at.eye.x,
@@ -573,7 +574,7 @@ impl Host3d {
                 light.sun_altitude.unwrap_or(set.sun_altitude),
                 light.sun_azimuth.unwrap_or(set.sun_azimuth),
                 f64::from(u8::from(cut)),
-                f64::from(u8::from(moved)),
+                if stands_now { 2.0 } else { f64::from(u8::from(moved)) },
             ];
             for v in numbers {
                 bytes.extend_from_slice(&v.to_le_bytes());
@@ -594,7 +595,7 @@ impl Host3d {
             numbers: map::to_u32(p::FILM_NUMBERS),
             sun_moves,
             opens: !things.is_empty() || tracks.builds(),
-            tracks: if things.is_empty() && !tracks.builds() { String::new() } else { moving_tracks(d, handle) },
+            tracks: moving_tracks(d, handle, true, &[]),
             byte_length: map::to_u32(bytes.len()),
             layers,
         };
@@ -602,13 +603,21 @@ impl Host3d {
     }
 }
 
-/// The tracks of what opens in a tour and of how it is built, as text.
-fn moving_tracks(d: &Drawing, tour: Handle) -> String {
+/// The tracks of what opens in a tour and, while it is `building`, of how it is built, with other channels, as text.
+fn moving_tracks(d: &Drawing, tour: Handle, building: bool, more: &[&str]) -> String {
     let Some(EntityKind::Model3d(m)) = d.entity(tour).map(|e| &e.kind) else { return String::new() };
     let Shape3d::Tour { tracks, .. } = &m.shape else { return String::new() };
-    let moves = |t: &&Track3d| opens(&t.channel).is_some() || [Track3d::BUILD, Track3d::PLAN].contains(&t.channel.as_str());
+    let is = |t: &Track3d, list: &[&str]| list.contains(&t.channel.as_str());
+    let moves = |t: &&Track3d| opens(&t.channel).is_some() || building && is(t, &[Track3d::BUILD, Track3d::PLAN]) || is(t, more);
     let own: Vec<_> = tracks.iter().filter(moves).collect();
-    serde_json::to_string(&own).unwrap_or_default()
+    if own.is_empty() { String::new() } else { serde_json::to_string(&own).unwrap_or_default() }
+}
+
+/// The tracks of a tour for a scene that is made once for all images from a moment on: [`p::Scene3dFile::tracks`].
+pub(crate) fn film_tracks(d: &Drawing, q: &p::Tour3dMoment) -> Result<String, ErrorInfo> {
+    let (tour, m) = Moving::named(d, &q.tour)?;
+    let built = m.tracks.built_from().is_some_and(|t| t <= q.time);
+    Ok(moving_tracks(d, tour, !built, &[Track3d::SUN_ALTITUDE, Track3d::SUN_AZIMUTH]))
 }
 
 /// The camera of a tour at a moment, for a picture `shape` wide over its height, and what else moves.

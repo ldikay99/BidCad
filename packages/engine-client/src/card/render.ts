@@ -73,9 +73,9 @@ export class CardShelf {
 
   /**
    * The card with `scene` on it, to be given back with `give`. Rejects as `CardStage.open` does. A scene that
-   * differs from the one kept in its cameras only is not packed again.
+   * differs from the one kept in its cameras only is not packed again. `tracks`: see `CardStage.load`.
    */
-  async take(scene: ArrayBuffer, options: CardStageOptions = {}): Promise<CardStage> {
+  async take(scene: ArrayBuffer, options: CardStageOptions = {}, tracks = ""): Promise<CardStage> {
     const before = this.#free;
     if (this.#busy) for (const l of [...this.#wanted]) l();
     this.#busy = true;
@@ -91,8 +91,8 @@ export class CardShelf {
     const drops = this.#drops;
     let stage = this.#unshelve();
     try {
-      if (stage?.alive) await stage.load(scene);
-      else stage = await CardStage.open(scene, options);
+      if (stage?.alive) await stage.load(scene, tracks);
+      else stage = await CardStage.open(scene, options, tracks);
     } catch (e) {
       free();
       throw e;

@@ -11,10 +11,8 @@ use bidcad_engine::cmd::{Video, VideoDevice, VideoQuality};
 use bidcad_render_gpu::view3d::{Device3d, Film3d, Lens3d, Look3d, Offscreen, Options3d, Place3d, Pose3d, Style3d, Textures3d, View3d};
 use bidcad_render_gpu::{Canvas, Rgba};
 use bidcad_scene::pattern;
-use bidcad_scene::tour::{Assembly, Pose, draw_plan};
+use bidcad_scene::tour::{Assembly, Opens, Pose, draw_plan};
 use bidcad_scene::{BuildOptions, build};
-
-use crate::opens::Opens;
 
 /// Seconds in which the brightness follows most of the way from a room to the outside.
 const ADAPTS: f64 = 0.45;

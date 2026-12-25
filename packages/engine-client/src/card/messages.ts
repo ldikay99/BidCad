@@ -3,8 +3,11 @@ import type { LiveSpec } from "./live.ts";
 import type { CardCamera, PictureSpec } from "./studio.ts";
 
 export type CardRequest =
-  /** Sent again, it puts another scene in place of the first. */
-  | { type: "open"; scene: ArrayBuffer; wasmUrl?: string }
+  /**
+   * Sent again, it puts another scene in place of the first. `tracks`: those of the tour (JSON) when it is for a film in
+   * which something moves; the frames then have it where it is at their `time`.
+   */
+  | { type: "open"; scene: ArrayBuffer; tracks?: string; wasmUrl?: string }
   | {
       type: "picture";
       id: number;

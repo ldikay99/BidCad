@@ -439,6 +439,12 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
     else {
       var copy_ = NONE;
       if (COPIES) { copy_ = paths[at_ + 9u].w; }
+      if (COPIES && copy_ != NONE && (copy_ & CUT) != 0u) {
+        // The edge of what is being built shines, and nothing goes on from there.
+        add_light(through * bitcast<vec3f>(tris[(copy_ & ~CUT) + 7u].yzw), bounced);
+        if ((flags & GUIDED) == 0u) { guide = vec2u(pack_color(vec3f(1.0)), pack_dir(vec3f(0.0, 0.0, 1.0))); guide_depth = bitcast<u32>(travelled + dist0); }
+        break;
+      }
       at = place_on_triangle(hit.y, bitcast<f32>(hit.z), bitcast<f32>(hit.w), copy_);
     }
     let m0 = material_row(at.mat, 0u);

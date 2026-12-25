@@ -461,8 +461,11 @@ fn a_film_is_built_as_the_view_is() {
     let file: p::Film3dFile = serde_json::from_value(v).unwrap();
     assert!(file.opens && file.tracks.contains("build") && file.tracks.contains("plan"), "{}", file.tracks);
     let all: Vec<f64> = b.unwrap().chunks(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
-    let moved: Vec<usize> = all.chunks(p::FILM_NUMBERS).enumerate().filter(|(_, q)| q[14] == 1.0).map(|q| q.0).collect();
+    let moved: Vec<usize> = all.chunks(p::FILM_NUMBERS).enumerate().filter(|(_, q)| q[14] > 0.0).map(|q| q.0).collect();
     assert_eq!((moved.first(), moved.last()), (Some(&1), Some(&30)), "{moved:?}");
+    // From the image on in which all of it stands a scene without what builds it will do.
+    let stands: Vec<usize> = all.chunks(p::FILM_NUMBERS).enumerate().filter(|(_, q)| q[14] == 2.0).map(|q| q.0).collect();
+    assert_eq!(stands, [30]);
     let scene = |f: &mut Facade, time: f64, film: bool| {
         let q =
             p::Scene3dParams { moment: Some(p::Tour3dMoment { tour: h.clone(), time }), shape: Some(1.5), film: Some(film), ..Default::default() };
