@@ -610,9 +610,55 @@ fn lamps_are_as_white_as_asked() {
 fn a_person_without_options_is_the_one_it_always_was() {
     let b = make("person", &[]);
     let parts: Vec<(&str, usize)> = b.parts.iter().map(|p| (p.name, p.mesh.tris.len())).collect();
-    assert_eq!(parts, [("jumper", 1332), ("skin", 1380), ("trousers", 784), ("soles", 376), ("shoes", 568), ("hair", 500)]);
+    assert_eq!(
+        parts,
+        [
+            ("jumper", 1332),
+            ("skin", 1380),
+            ("trousers", 784),
+            ("soles", 376),
+            ("shoes", 568),
+            ("eyes", 112),
+            ("irises", 88),
+            ("hair", 540),
+            ("lips", 72)
+        ]
+    );
     let litres: Vec<f64> = b.parts.iter().map(|p| (p.mesh.volume() * 1e6).round() / 1e3).collect();
-    assert_eq!(litres, [40.617, 5.073, 26.778, 0.841, 2.447, 3.337]);
+    assert_eq!(litres, [40.617, 5.073, 26.778, 0.841, 2.447, 0.003, 0.001, 3.338, 0.001]);
+}
+
+/// Eyes, irises and lips lie on the skin of the face, neither under it nor before it.
+#[test]
+fn people_have_a_face() {
+    for (build, hair) in [(0, 0), (1, 1), (2, 2), (0, 3)] {
+        let b = make("person", &[("build", f64::from(build)), ("hair", f64::from(hair))]);
+        let points = |name: &str| b.parts.iter().filter(|p| p.name == name).flat_map(|p| p.mesh.points.iter().copied()).collect::<Vec<Vec3>>();
+        let skin = b.parts.iter().find(|p| p.name == "skin").unwrap();
+        // How far the skin reaches forward at a place, by the triangles over it.
+        let face = |x: f64, z: f64| {
+            let over = skin.mesh.tris.iter().filter_map(|t| {
+                let [a, b, c] = t.map(|i| skin.mesh.points[i as usize]);
+                let area = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+                let u = ((b.x - x) * (c.z - z) - (b.z - z) * (c.x - x)) / area;
+                let w = ((c.x - x) * (a.z - z) - (c.z - z) * (a.x - x)) / area;
+                (area.abs() > 1e-12 && u >= 0.0 && w >= 0.0 && u + w <= 1.0).then_some(a.y * u + b.y * w + c.y * (1.0 - u - w))
+            });
+            over.fold(f64::MIN, f64::max)
+        };
+        let mut before = 0.0;
+        for name in ["lips", "eyes", "irises"] {
+            let p = points(name);
+            let ahead = p.iter().map(|p| p.y - face(p.x, p.z)).fold(f64::MIN, f64::max);
+            assert!((0.001..0.007).contains(&ahead), "{name}: {ahead} before the skin");
+            assert!(name != "irises" || ahead > before, "the irises are inside the eyes");
+            before = ahead;
+            // As much to one side as to the other.
+            assert!(p.iter().map(|p| p.x).sum::<f64>().abs() < 1e-9 * p.len() as f64, "{name}");
+        }
+        let (eyes, lips) = (part(&b, "eyes")[2], part(&b, "lips")[2]);
+        assert!(lips[1] < eyes[0] - 0.05 && eyes[1] < bounds(&b)[2][1] - 0.08, "{lips:?} {eyes:?}");
+    }
 }
 
 const PEOPLE: [&str; 6] = ["person", "person.walking", "person.sitting", "person.phone", "person.talking", "person.child"];
@@ -632,7 +678,7 @@ fn each_person(mut f: impl FnMut(&str, &BTreeMap<String, f64>, &Built)) {
 #[test]
 fn people_stand_on_their_feet_and_cost_little() {
     each_person(|id, p, b| {
-        assert!(triangles(b) <= 6_100, "{id} {p:?}: {} triangles", triangles(b));
+        assert!(triangles(b) <= 6_420, "{id} {p:?}: {} triangles", triangles(b));
         let soles = part(b, "soles");
         assert!(soles[2][0].abs() < 2e-3, "{id} {p:?}: the soles are at {:?}", soles[2]);
         // The whole height is used, whatever they wear.
@@ -641,7 +687,7 @@ fn people_stand_on_their_feet_and_cost_little() {
     });
     // In a pose, half the triangles go to the joints: a plain one is lighter than one at rest.
     for id in PEOPLE.iter().filter(|id| id.starts_with("person.")) {
-        assert!(triangles(&make(id, &[])) < 4_940 || *id == "person.child", "{id}: {}", triangles(&make(id, &[])));
+        assert!(triangles(&make(id, &[])) < 5_260 || *id == "person.child", "{id}: {}", triangles(&make(id, &[])));
     }
 }
 

@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use bidcad_engine::Session;
 use bidcad_engine::doc::color::Color;
-use bidcad_engine::doc::{Drawing, EntityKind, Handle, Model3d, Shape3d, TourStop3d};
+use bidcad_engine::doc::{Drawing, EntityKind, Handle, Model3d, Shape3d, TourStop3d, Track3d};
 use bidcad_engine::geom::Vec3;
 use bidcad_protocol::{self as p, ErrorCode, ErrorInfo, map};
 use bidcad_render_gpu::view3d::{Lens3d, Pose3d, View3d, corners};
+use bidcad_scene::Scene;
 use bidcad_scene::moving::{self, Mover};
-use bidcad_scene::tour::{Motion, Pose, Tracks, opens, placed};
+use bidcad_scene::tour::{Assembly, Motion, Pose, Stage, Stand, Tracks, opens, placed};
 use serde_json::Value;
 
 use crate::view3d::{Host3d, SAVED_SHAPE, narrow, showing};
@@ -111,6 +112,15 @@ pub(crate) struct Tours3d {
     versions: u64,
     /// Things in the view are as open as a tour has them.
     open: bool,
+    /// The model in the view is as far built as a tour has it.
+    built: Option<Building>,
+}
+
+/// The order in which the scene of the view is built, and what it shows of it.
+struct Building {
+    scene: Arc<Scene>,
+    order: Assembly,
+    stage: Option<Stage>,
 }
 
 fn refused(m: impl Into<String>) -> ErrorInfo {
@@ -196,6 +206,7 @@ impl Host3d {
         }
         self.view.set_daylight(s.sun_altitude, s.sun_azimuth, s.exposure);
         self.open_tour();
+        self.build_tour();
     }
 
     /// Doors and drawers are as open as the tour has them at the moment shown, and as they are drawn
@@ -213,6 +224,32 @@ impl Host3d {
                 self.wishes.forget();
             }
             None => {}
+        }
+    }
+
+    /// The model is as far built as the tour has it at the moment shown, and all there once no tour says otherwise.
+    fn build_tour(&mut self) {
+        let Tours3d { play, built, .. } = &mut self.tours;
+        let play = play.as_ref().filter(|q| q.tour.tracks.builds());
+        // The lines of the plan are part of the scene.
+        let plan = play.is_some_and(|q| q.tour.tracks.draws_plan());
+        if std::mem::replace(&mut self.making.plan, plan) != plan {
+            self.wishes.remake = true;
+        }
+        let Some(q) = play else {
+            if built.take().is_some() {
+                self.view.build_up(|_| Stand::There);
+            }
+            return;
+        };
+        let scene = self.view.scene();
+        if built.as_ref().is_none_or(|b| !Arc::ptr_eq(&b.scene, scene)) {
+            *built = Some(Building { order: Assembly::new(scene), scene: Arc::clone(scene), stage: None });
+        }
+        let stage = q.tour.tracks.stage(q.time);
+        if let Some(b) = built.as_mut().filter(|b| b.stage != Some(stage)) {
+            b.stage = Some(stage);
+            self.view.build_up(|i| b.order.stand(i, stage));
         }
     }
 
@@ -507,6 +544,7 @@ impl Host3d {
         };
         let things: Vec<(Handle, Vec<Mover>)> = tracks.objects().into_iter().filter_map(movers).collect();
         let mut stood: Vec<Option<Vec<f64>>> = Vec::new();
+        let mut stage = tracks.stage(0.0);
         for i in 0..frames {
             let time = i as f64 / q.fps;
             let at = motion.at(time);
@@ -517,8 +555,9 @@ impl Host3d {
             let cut = i == 0 || jumps.iter().any(|j| last < *j && *j <= time);
             last = time;
             let stands: Vec<Option<Vec<f64>>> = things.iter().map(|(h, m)| tracks.shares(*h, m, time)).collect();
-            let moved = i > 0 && stands != stood;
-            stood = stands;
+            let now = tracks.stage(time);
+            let moved = i > 0 && (stands != stood || now != stage);
+            (stood, stage) = (stands, now);
             let numbers: [f64; p::FILM_NUMBERS] = [
                 at.eye.x,
                 at.eye.y,
@@ -554,8 +593,8 @@ impl Host3d {
             frames: map::to_u32(frames as usize),
             numbers: map::to_u32(p::FILM_NUMBERS),
             sun_moves,
-            opens: !things.is_empty(),
-            tracks: if things.is_empty() { String::new() } else { opening_tracks(d, handle) },
+            opens: !things.is_empty() || tracks.builds(),
+            tracks: if things.is_empty() && !tracks.builds() { String::new() } else { moving_tracks(d, handle) },
             byte_length: map::to_u32(bytes.len()),
             layers,
         };
@@ -563,11 +602,12 @@ impl Host3d {
     }
 }
 
-/// The tracks of what opens in a tour, as text.
-fn opening_tracks(d: &Drawing, tour: Handle) -> String {
+/// The tracks of what opens in a tour and of how it is built, as text.
+fn moving_tracks(d: &Drawing, tour: Handle) -> String {
     let Some(EntityKind::Model3d(m)) = d.entity(tour).map(|e| &e.kind) else { return String::new() };
     let Shape3d::Tour { tracks, .. } = &m.shape else { return String::new() };
-    let own: Vec<_> = tracks.iter().filter(|t| opens(&t.channel).is_some()).collect();
+    let moves = |t: &&Track3d| opens(&t.channel).is_some() || [Track3d::BUILD, Track3d::PLAN].contains(&t.channel.as_str());
+    let own: Vec<_> = tracks.iter().filter(moves).collect();
     serde_json::to_string(&own).unwrap_or_default()
 }
 

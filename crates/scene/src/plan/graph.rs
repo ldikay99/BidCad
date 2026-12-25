@@ -31,11 +31,24 @@ impl Face {
     }
 }
 
+/// A place inside the outer walls whose own walls leave a gap.
+#[derive(Clone, Debug, Default)]
+pub(super) struct OpenRoom {
+    pub poly: Vec<Vec2>,
+    pub name: String,
+    pub area: f64,
+    /// Middle of the gap, and how wide it is.
+    pub at: Vec2,
+    pub gap: f64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Rooms {
     pub faces: Vec<Face>,
     /// Outer faces of the buildings.
     pub outlines: Vec<Vec<Vec2>>,
+    /// What would be a room if its walls closed.
+    pub open: Vec<OpenRoom>,
     /// Per wall: stretches with the room on the left and on the right.
     along: BTreeMap<usize, Vec<(f64, f64, Option<usize>, Option<usize>)>>,
 }
@@ -58,9 +71,9 @@ impl Rooms {
     pub fn at(&self, p: Vec2) -> Option<usize> {
         self.faces.iter().position(|f| f.contains(p))
     }
-    /// Whether a point is under the roof: in a room or in a wall.
+    /// Whether a point is under the roof: in a room or in a wall, or inside walls that do not close.
     pub fn indoors(&self, p: Vec2) -> bool {
-        self.outlines.iter().any(|o| point_in_polygon(o, p))
+        self.outlines.iter().any(|o| point_in_polygon(o, p)) || self.open.iter().any(|o| point_in_polygon(&o.poly, p))
     }
 }
 

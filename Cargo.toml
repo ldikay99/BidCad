@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/cli", "xtask"]
+members = ["crates/*", "apps/cli", "apps/server", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -31,6 +31,8 @@ bidcad-film = { path = "crates/film" }
 bidcad-pdf = { path = "crates/pdf" }
 bidcad-raytrace = { path = "crates/raytrace" }
 bidcad-raytrace-gpu = { path = "crates/raytrace-gpu" }
+bidcad-server-core = { path = "crates/server-core" }
+bidcad-web-protocol = { path = "crates/web-protocol" }
 
 # foundation
 thiserror = "2.0.21"
@@ -65,6 +67,29 @@ acadrust = "0.6.6"
 # sheets. Used by bidcad-pdf only.
 hayro = "0.10.0"
 hayro-syntax = { version = "0.10.0", default-features = false }
+
+# The BidCad server (ADR-0009): apps/server, crates/server-core and crates/web-protocol only.
+axum = { version = "0.8.9", features = ["macros", "ws"] }
+tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["io", "rt"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+bytes = "1.12.2"
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["catch-panic", "compression-gzip", "limit", "request-id", "set-header", "timeout", "trace"] }
+# PostgreSQL. Encryption with rustls and ring, so no C library is linked for it.
+sqlx = { version = "0.9.1", default-features = false, features = ["json", "macros", "migrate", "postgres", "runtime-tokio", "time", "tls-rustls-ring-native-roots", "uuid"] }
+# Not here yet: object_store (ADR-0009 §3.6). Its 0.14.3 always brings chrono, which is reported as unmaintained
+# (RUSTSEC-2026-0543, no other version), so `cargo deny` refuses it until somebody decides about that.
+utoipa = { version = "6.0.0", features = ["axum_extras", "time", "uuid"] }
+utoipa-axum = "0.3.0"
+uuid = { version = "1.30.0", features = ["serde", "v4"] }
+time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
+hmac = "0.13.0"
+sha2 = "0.11.3"
+subtle = "2.6.1"
+rand = "0.10.5"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 
 # build tooling
 regex = "1.13.1"

@@ -63,6 +63,7 @@ pub(super) fn meshes(scene: &Scene) -> Vec<SceneMesh> {
         })
         .collect();
     let made = crate::parallel::map(&jobs, |(mesh, category, scale)| {
+        bidcad_scene::alive::alive();
         let mut b = budget(*category, mesh.indices.len() / 3);
         b.error /= scale;
         b.loose /= scale;
@@ -115,7 +116,7 @@ fn lighter(mesh: &SceneMesh, budget: &Budget) -> Option<SceneMesh> {
     let trace = small.traced.as_ref()?;
     // The vertices: a point with a normal and texture coordinates.
     let mut out = SceneMesh::default();
-    let mut made: HashMap<(u32, [u32; 3], [i64; 2]), u32> = HashMap::new();
+    let mut made: HashMap<(u32, [u32; 3], [i64; 2]), u32, Fast> = HashMap::with_capacity_and_hasher(small.triangles.len(), Fast);
     let mut lists: Vec<Vec<u32>> = vec![Vec::new(); runs.len()];
     for (t, from) in small.triangles.iter().zip(&trace.triangles) {
         let p = t.map(|i| at(&small.points, i));

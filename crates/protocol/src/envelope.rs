@@ -532,6 +532,8 @@ pub enum WorkerMessage {
     Loading {
         loading: Option<Loading>,
     },
+    /// The worker is in the middle of a picture or of long work and has not stopped: at most one a second.
+    Working,
     /// The renderer's GPU connection changed (connected, lost, failed).
     Gpu(GpuStatus),
     Log {

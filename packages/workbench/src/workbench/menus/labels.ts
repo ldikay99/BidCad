@@ -25,6 +25,8 @@ export function menuText(t: I18n["t"]): Readonly<Record<string, string>> {
     "Delete Stop": t("Delete Stop"),
     "Delete Tour": t("Delete Tour"),
     "Film of the Model": t("Film of the Model"),
+    "Film of the Model Being Built": t("Film of the Model Being Built"),
+    "Flight Through the Model": t("Flight Through the Model"),
     "Go Round Obstacles": t("Go Round Obstacles"),
     "List Tours": t("List Tours"),
     "Look of the Picture": t("Look of the Picture"),

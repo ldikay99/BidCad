@@ -31,7 +31,7 @@ struct L {
   @location(6) @interpolate(flat) x: vec3f,
   @location(7) @interpolate(flat) y: vec3f,
   @location(8) @interpolate(flat) z: vec3f,
-  @location(9) @interpolate(flat) cell: vec2f,
+  @location(9) @interpolate(flat) cell: vec3f, // z: how high its object is built
 }
 
 fn living_corner(v: Vert, i: Inst, edge: vec4f) -> L {
@@ -42,8 +42,8 @@ fn living_corner(v: Vert, i: Inst, edge: vec4f) -> L {
   l.n = o.n;
   // The square of a window (`ROOM`) apart from the place in it: near by, a pixel is less than the digits
   // of both together can tell.
-  l.cell = select(vec2f(0.0), floor(o.uv / 3.0) * 3.0, o.uv.y >= 768.0);
-  l.uv = o.uv - l.cell;
+  l.cell = vec3f(select(vec2f(0.0), floor(o.uv / 3.0) * 3.0, o.uv.y >= 768.0), o.color.w);
+  l.uv = o.uv - l.cell.xy;
   l.flags = o.flags;
   // The object's own directions, as long as those of the world, and metres from its foot along them.
   let cols = transpose(mat3x3f(i.a.xyz, i.b.xyz, i.c.xyz));
@@ -149,7 +149,7 @@ fn lit_living(s: Surf, metal: vec3f, metallic: f32, u: Under) -> Lit {
   let py = dpdy(v.w);
   let ux = dpdx(v.uv);
   let uy = dpdy(v.uv);
-  if is_cut(v.w) { discard; }
+  if v.w.z > v.cell.z || is_cut(v.w) { discard; }
   let eye = to_eye(v.w);
   var geo = normalize(v.n);
   if dot(geo, eye) < 0.0 { geo = -geo; }
@@ -192,7 +192,7 @@ fn lit_living(s: Surf, metal: vec3f, metallic: f32, u: Under) -> Lit {
   p.axis_y = v.y;
   p.axis_z = v.z;
   p.n = geo;
-  p.uv = v.uv + v.cell;
+  p.uv = v.uv + v.cell.xy;
   let d2 = ux.x * uy.y - uy.x * ux.y;
   p.grow = vec2f(length(px * uy.y - py * ux.y), length(py * ux.x - px * uy.x)) / max(abs(d2), 1e-20);
   p.eye = -eye;

@@ -321,6 +321,29 @@ the snapshot in the export worker: the time the editing worker is busy), `export
 to the PDF downloaded) and `export.large.line.ms` (a LINE typed while the export runs: Enter to the segment
 committed); none of them may change `cmd.line.frame.ms`.
 
+## Exports of the 3D
+
+Measured with the furnished garden house (GLB 11.0 MB, Blender package 11.3 MB and its script, OBJ 81.4 MB in 56
+files), release engine in chromium. The machine was loaded (load 13 to 18), so the seconds the engine's thread
+computed count and not those on the clock. Three runs each, before and after in turns, mean (lowest to highest):
+
+| Export (2026-12-24) | Before | After |
+|---|---:|---:|
+| GLB | 9.0 s (8.8 to 9.3) | 5.9 s (5.2 to 6.4) |
+| Blender package | 8.3 s (7.9 to 8.7) | 5.7 s (4.7 to 6.3) |
+| OBJ | 9.0 s (8.6 to 9.6) | 6.9 s (5.7 to 7.6) |
+
+The command line tool's GLB on one core: 5.5 s of processor before, 4.5 s after (three runs in turns).
+
+Every byte of the GLB and OBJ files is the same as before. The time goes to the images of the patterns first,
+then to packing them as JPEG and PNG, then to the scene and the lighter meshes. What made the difference:
+
+- `bidcad-scene` is compiled for size in the browser, `bidcad-io` for speed. Code marked `#[inline]` takes the
+  level of the crate that calls it, so `bake_pattern` lives in `bidcad-io`.
+- An image of few colours was packed as PNG and as JPEG to keep the smaller one. A sample of its rows now says
+  when the PNG would be far larger, and it is not made then. In this house every image kept its format.
+- JPEG transforms whole columns at a time; numbers of OBJ files are written without the general formatter.
+
 ## JavaScript size
 
 Measured on the gate's build (`pnpm --filter web build` with the development engine's glue; sizes in KB are
@@ -799,6 +822,62 @@ The load was 14 for the single view and 18 to 20 side by side.
 | Finished (256 samples) after turning | 5.7 s | 2.4 s |
 | Frames drawn in 2.5 s once finished | 0 | 0 |
 
+### Living materials (December 2026)
+
+A material can have up to six layers (stains, streaks of rain, moss, water and so on), worked out at every point by the
+same formulas on the processor, on the card and in the 3D view (`crates/scene/src/layer.rs`, `layer.wgsl`). The goals: with
+three layers a picture takes at most 15 % longer on the card and 25 % on the processor, the 3D view of the furnished
+house stays at the speed of the screen, and a material without layers costs what it did.
+
+**Whole pictures on the card** (RX 560, headless browser, 256 samples, noise removal off). With and without by turns; the
+middle of the pairs, lowest and highest in brackets.
+
+| | Without layers, s | Three layers, s | Longer | Goal 15 % |
+|---|---:|---:|---:|---|
+| Furnished house from the garden, 1280 x 720, layers on its nine materials (4 pairs, load 15 to 22) | 25.3 | 27.9 | 10 % (9 to 11) | met |
+| Close-up of walls and balls, all with layers, 1600 x 900 (5 pairs, load 11 to 13) | 19.8 | 24.7 | 27 % (20 to 32) | **missed** |
+
+**Close-ups on the processor**, a stage with one material in most of the picture, 300 x 225, 32 samples (`looks` of
+`bidcad-raytrace`). Seconds of processor time, 6 pairs each, load 10 to 16. "Without" is the look with its layers taken off.
+
+| Look | Layers | Without | With | Longer | Goal 25 % |
+|---|---:|---:|---:|---:|---|
+| `floor.oak.worn` | 3 | 10.4 | 12.2 | 19 % (11 to 24) | met |
+| `earth.dry` | 3 | 7.4 | 9.7 | 33 % (21 to 42) | **missed** |
+| `steel.rusty` | 4 | 7.7 | 10.2 | 33 % (31 to 38) | **missed** |
+| `brick.mossy` | 4 | 9.5 | 12.5 | 37 % (26 to 39) | **missed** |
+| `asphalt.puddles` | 3 | 7.1 | 11.7 | 70 % (61 to 75) | **missed** |
+
+A picture of a whole house was not timed on the processor.
+
+**Without layers** nothing was measured against the version before them. The kernels of a scene without living materials are
+made without the code of the layers, the 3D view keeps its old program for plain materials, and the processor asks once
+at each point whether there are any.
+
+**The 3D view**, an orbit of the furnished house (1.09 million triangles) at 1920 x 1080, WebGPU, not held to the rate of
+the screen. Time between frames in ms, three orbits each, load 17 to 24:
+
+| | Without layers | Three layers on nine materials |
+|---|---:|---:|
+| Before | 10.5, 10.8, 12.4 | 25.3, 26.5, 28.6 |
+| Depths first | 8.6, 9.0, 10.3 | 19.9, 21.4, 21.8 |
+
+A screen of 60 Hz gives a frame 16.7 ms: the house as it is stays under it, **with layers on everything it does not** (about
+47 frames per second). Without layers both versions draw the same, so that column shows what the machine alone
+changes.
+
+**What made it faster**
+
+- **Depths first in the 3D view.** In a scene with living materials the solid objects are drawn once for their depths
+  only; layers and light are then worked out for what is seen and not for the rooms behind the walls. The pictures are the
+  same to the last pixel (house, glass, water and trees compared), and scenes without such materials do not do it.
+- **Faster noise.** It was most of the work at a point near the camera. Nanoseconds for a point, before and after:
+  `floor.oak.worn` 1697 and 1136, `earth.dry` 1954 and 1187, `steel.rusty` 2488 and 1179, `asphalt.puddles` 2253 and 1222,
+  `brick.mossy` 3979 and 1812. From afar only the coarse part is worked out, 120 to 280 ns as before.
+
+**What is left.** The first point a ray meets gets all of its layers for every sample, although the samples of a pixel
+see nearly the same place: keeping them for some samples would save most of the rest. It is not tried.
+
 ### A city square in 3D (December 2026)
 
 A square with its streets is what the furnished house is not: many small meshes, and many copies of a few detailed
@@ -870,6 +949,40 @@ brotli 5,081,331 to 5,100,268 (+18,937). It was far over its budget before (gzip
 
 **What is left.** Single objects that take 0.8 to 1 s to evaluate, the wait for the card at the first picture, edges (still
 one draw for each mesh), and the path tracer on the CPU, which makes a tree for every set of colours of a shape.
+
+### The ring under the pointer while walking (December 2026)
+
+While walking a ring on the floor shows where a click leads. It seemed to hold up the picture: 29 pictures in 2.5 s, up to
+0.7 s apart. Nothing was waiting. The engine answers a movement in 0.5 to 1 ms, and one at a time is sent, the
+newest. But the ring stood on the grid of 10 cm that ways are looked for on, and the view is only drawn when something
+changes: about half of the movements left the ring where it was. Now it stands exactly where one points if there is
+0.35 m of room, and the click goes to that very place.
+
+Engines 20 (before) and 21 (after) in turn, release modules, WebGPU on the RX 560, headless browser, load 11 to 21. The
+pointer goes to and fro over 300 pixels of floor for 2.5 s, twice in a run; three runs each in the house, two in the square.
+Times are median / 95 % / longest in ms.
+
+| | House, before | after | Square, before | after |
+|---|---:|---:|---:|---:|
+| Movements that changed nothing | 332 of 673 | 197 of 585 | 94 of 295 | 3 of 458 |
+| The same in the middle 200 pixels, free floor | 49 of 290 | **0 of 244** | 5 of 117 | **0 of 201** |
+| Pictures | 337 | 369 | 173 | 438 |
+| Between two pictures | 32 / 175 / 255 | 28 / 170 / 484 | 46 / 109 / 259 | 18 / 36 / 87 |
+| From the pointer to the picture drawn | 16 / 23 / 44 | 16 / 27 / 222 | 49 / 142 / 368 | 27 / 56 / 123 |
+| Walking by keys, between two pictures | 17 / 23 / 299 | 17 / 41 / 367 | 38 / 147 / 304 | 23 / 59 / 92 |
+| Turning, between two pictures | 17 / 23 / 82 | 17 / 27 / 157 | 37 / 101 / 558 | 17 / 52 / 114 |
+| First step after going inside, each run | 285 to 2,576 | 60 to 417 | 316, 1,264 | 44, 145 |
+
+**What this shows, and what not.** Over free floor every movement now moves the ring. In the house a third of all movements
+still change nothing: they are at the two ends of the path, beside a plant pot and other furniture, where the ring keeps to
+the grid (and where the pointer turns and is slow). So the gaps there are hardly shorter. Over a kitchen counter it
+is much the same: 288 of 360 movements changed nothing before, 195 of 275 after. The time to the picture is not better in the house.
+Walking and turning were quicker in the square as well, which this change does not touch: so not all of the gain in the times
+there is its work. The first step (six runs in the house, two in the square; medians there 551 and 93) is not its work
+either; the engine before always ran first of a pair, and what else differs between the two was not looked for.
+
+**What protects it**: `walk3d_the_ring_follows_every_move_and_a_click_goes_exactly_there` and
+`a_place_is_exactly_where_it_is_asked_for_and_the_way_ends_there`.
 
 ### What was tried in November 2026
 

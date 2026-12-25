@@ -455,6 +455,67 @@ fn hostile_documents_are_refused_in_words() {
 }
 
 #[test]
+fn two_entries_with_one_id_are_told() {
+    let mut r = Rig::new();
+    let said = |v: &Value| v["notes"].as_array().unwrap().iter().filter(|n| n["message"].as_str().unwrap().contains("another entry")).count();
+    let slab = json!({ "id": "walk 1", "name": "Pavement", "at": [0, 0, 0], "shape": { "type": "box", "size": [4, 4, 0.15] } });
+    let post = json!({ "id": "Walk 1", "component": "signal.pedestrian", "center": [1, 1], "above": 0.15 });
+    let v = r.apply(json!({ "units": "m", "objects": [slab.clone()], "furniture": [post.clone()] }));
+    assert_eq!((said(&v), &v["notes"][0]["path"]), (1, &json!("objects[0]")), "{v:#}");
+    // Alone, or sent again, each of them is well.
+    let mut r = Rig::new();
+    for d in [json!({ "units": "m", "objects": [slab] }), json!({ "units": "m", "furniture": [post] })] {
+        assert_eq!(said(&r.apply(d.clone())) + said(&r.apply(d)), 0);
+    }
+}
+
+#[test]
+fn a_post_with_an_arm_stands_where_its_foot_is() {
+    // The pavement ends at y = 1 and x = 1; the arms reach out over the road, and a car is under them.
+    let look = |above: f64, post: Value| {
+        let mut r = Rig::new();
+        let mut post = post;
+        post["above"] = json!(above);
+        let v = r.apply(json!({
+            "units": "m",
+            "objects": [{ "id": "kerb", "at": [-3, -3, 0], "shape": { "type": "box", "size": [4, 4, 0.15] } }],
+            "furniture": [
+                post,
+                { "id": "under the lamp", "component": "car", "center": [0, 2.7], "facing": "east" },
+                { "id": "under the signal", "component": "car", "center": [3, -1.2], "facing": "north" },
+            ],
+        }));
+        assert_eq!(v["problems"], json!([]), "{v:#}");
+        v["advice"].as_array().unwrap().iter().map(|a| a["message"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    for post in [
+        json!({ "id": "p", "component": "lamp.street.tall", "center": [0, 1.8], "facing": "north" }),
+        json!({ "id": "p", "component": "lamp.street", "center": [0, 1.2], "facing": "north" }),
+        json!({ "id": "p", "component": "signal.traffic", "center": [3, 0], "facing": "south", "params": { "mirror": 1 } }),
+        json!({ "id": "p", "component": "signal.traffic", "center": [3, 0], "facing": "north" }),
+    ] {
+        assert_eq!(look(0.15, post.clone()), Vec::<String>::new(), "{post}");
+        assert!(look(1.0, post.clone()).iter().any(|t| t.contains("floats 0.85 m")), "{post}");
+    }
+}
+
+#[test]
+fn what_is_too_big_to_be_drawn_is_told() {
+    let mut r = Rig::new();
+    let mut told = |f: Value| {
+        let v = r.apply(json!({ "units": "m", "furniture": [f] }));
+        assert_eq!(v["problems"], json!([]), "{v:#}");
+        v["advice"].as_array().unwrap().iter().map(|a| a["message"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let board = |w: f64| json!({ "id": "Side", "component": "picture", "at": [0, 0], "width": w, "height": 60, "above": 0 });
+    let t = told(board(101.0));
+    assert_eq!(t, ["\"Side\" can't be drawn. Board for a picture: the width must be between 0.05 and 100 m, not 101."]);
+    assert!(told(board(30.0)).iter().all(|t| !t.contains("can't be drawn")));
+    // Only what this document gives.
+    assert_eq!(told(json!({ "id": "c", "component": "car", "at": [200, 0] })), Vec::<String>::new());
+}
+
+#[test]
 fn advice_a_careful_person_would_give() {
     let mut r = Rig::new();
     r.good(room());

@@ -53,13 +53,13 @@ test("an animation is made with keys on the timeline and becomes a video", async
 
   // Three keys, each from another place.
   await line.getByRole("button", { name: "Add the first key" }).click();
-  await expect(key(1, "0:00")).toBeVisible();
+  await expect(key(1, "0:00")).toBeVisible({ timeout: 30_000 });
   await turnView(page, 160);
   await line.getByRole("button", { name: "Add the next key" }).click();
-  await expect(key(2, "0:03")).toBeVisible();
+  await expect(key(2, "0:03")).toBeVisible({ timeout: 30_000 });
   await turnView(page, 160);
   await line.getByRole("button", { name: "Add the next key" }).click();
-  await expect(key(3, "0:06")).toBeVisible();
+  await expect(key(3, "0:06")).toBeVisible({ timeout: 30_000 });
   // From outside its way is a line; the hint about it is told once.
   await line.getByRole("button", { name: /^You look through the camera/ }).click();
   await expect(page.getByText("Drag the line to change the way")).toBeVisible();

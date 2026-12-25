@@ -41,9 +41,46 @@ fn word(s: &str) -> String {
     if w.is_empty() { "unnamed".into() } else { w }
 }
 
+/// A whole number with `width` digits at least.
+fn digits(out: &mut String, mut n: u64, width: usize) {
+    let mut text = [b'0'; 20];
+    let mut from = text.len();
+    for (i, d) in text.iter_mut().enumerate().rev() {
+        *d = b'0' + (n % 10) as u8;
+        n /= 10;
+        from = i;
+        if n == 0 && 20 - i >= width {
+            break;
+        }
+    }
+    out.extend(text.iter().skip(from).map(|d| char::from(*d)));
+}
+
 /// A number with six decimals at most.
 fn num(out: &mut String, v: f64) {
     let v = if v.is_finite() { v } else { 0.0 };
+    // Nearly every number of a model: its millionths fit a whole number, and are not so near a half
+    // that only the exact digits tell which way to round.
+    let millionths = v.abs() * 1e6;
+    let floor = millionths.trunc();
+    let rest = millionths - floor;
+    if millionths < 1e13 && (rest - 0.5).abs() > 0.01 {
+        let n = floor as u64 + u64::from(rest > 0.5);
+        out.push(' ');
+        if v < 0.0 && n > 0 {
+            out.push('-');
+        }
+        digits(out, n / 1_000_000, 1);
+        let (mut part, mut width) = (n % 1_000_000, 6);
+        if part > 0 {
+            while part % 10 == 0 {
+                (part, width) = (part / 10, width - 1);
+            }
+            out.push('.');
+            digits(out, part, width);
+        }
+        return;
+    }
     let s = format!("{v:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     let _ = write!(out, " {}", if s == "-0" { "0" } else { s });
@@ -144,12 +181,16 @@ pub fn write_obj(scene: &Scene, opts: &ObjOptions) -> Result<Vec<(String, Vec<u8
             for [a, b, c] in tris {
                 obj.push('f');
                 for i in if flip { [a, c, b] } else { [a, b, c] }.map(|i| usize::try_from(i).unwrap_or(0)) {
-                    let _ = match (uvs, normals) {
-                        (true, true) => write!(obj, " {}/{}/{}", nv + i, place(i), nn + i),
-                        (true, false) => write!(obj, " {}/{}", nv + i, place(i)),
-                        (false, true) => write!(obj, " {}//{}", nv + i, nn + i),
-                        (false, false) => write!(obj, " {}", nv + i),
-                    };
+                    obj.push(' ');
+                    digits(&mut obj, (nv + i) as u64, 1);
+                    if uvs {
+                        obj.push('/');
+                        digits(&mut obj, place(i) as u64, 1);
+                    }
+                    if normals {
+                        obj.push_str(if uvs { "/" } else { "//" });
+                        digits(&mut obj, (nn + i) as u64, 1);
+                    }
                 }
                 obj.push('\n');
             }
@@ -463,5 +504,49 @@ impl Group {
         let mut by_place: Vec<(u32, u32)> = self.seen.iter().map(|(c, i)| (*i, c[0])).collect();
         by_place.sort_unstable();
         by_place.into_iter().filter_map(|(_, p)| usize::try_from(p).ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The number by its exact digits.
+    fn exact(v: f64) -> String {
+        let s = format!("{v:.6}");
+        let s = s.trim_end_matches('0').trim_end_matches('.');
+        format!(" {}", if s == "-0" { "0" } else { s })
+    }
+
+    #[test]
+    fn numbers_are_written_as_their_exact_digits_say() {
+        let same = |v: f64| {
+            let mut s = String::new();
+            num(&mut s, v);
+            assert_eq!(s, exact(v), "{v:e}");
+        };
+        let mut x = 1u64;
+        for i in 0..200_000u32 {
+            x = x.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+            let part = (x >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0;
+            let v = part * 10f64.powi(i as i32 % 22 - 9);
+            same(v);
+            same(f64::from(v as f32));
+            // Halves of a millionth, and what lies right beside them.
+            let half = (f64::from(i) + 0.5) * 1e-6;
+            [half, half.next_up(), half.next_down(), -half].into_iter().for_each(same);
+        }
+        [0.0, -0.0, 1.0, -1.0, 0.1, 1e-7, -1e-7, 4.999e-7, 123.456, 999_999.999_999_9, 1e13, -1e300, 0.000_001, 10.0, 100.5]
+            .into_iter()
+            .for_each(same);
+        let mut s = String::new();
+        [f64::NAN, f64::INFINITY].into_iter().for_each(|v| num(&mut s, v));
+        assert_eq!(s, " 0 0");
+        s.clear();
+        for (n, width) in [(0, 1), (7, 1), (10, 1), (42, 6), (u64::MAX, 1)] {
+            digits(&mut s, n, width);
+            s.push(' ');
+        }
+        assert_eq!(s, "0 7 10 000042 18446744073709551615 ");
     }
 }

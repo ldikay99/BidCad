@@ -25,7 +25,7 @@ use bidcad_geom::{Mat4, Vec3};
 use bidcad_scene::{Scene, SceneMesh};
 
 pub use blender::{BlenderOptions, write_blender};
-pub use glb::{GlbOptions, write_glb, write_glb_with};
+pub use glb::{GlbOptions, bake_pattern, write_glb, write_glb_with};
 pub use glb_read::read_gltf;
 pub use obj::{ObjOptions, read_obj, write_obj};
 pub use stl::{StlOptions, read_stl, write_stl};

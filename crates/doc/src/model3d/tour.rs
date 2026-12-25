@@ -182,6 +182,10 @@ impl Track3d {
     pub const SUN_ALTITUDE: &'static str = "sunAltitude";
     /// Degrees clockwise from north.
     pub const SUN_AZIMUTH: &'static str = "sunAzimuth";
+    /// How far the model is built: 0 nothing of it stands, 1 all of it.
+    pub const BUILD: &'static str = "build";
+    /// How far its plan is drawn with light: 0 nothing, 1 all its lines.
+    pub const PLAN: &'static str = "plan";
 }
 
 /// Move the places of the plan of a flight by `at` and bring its lengths to `k` times what they are.

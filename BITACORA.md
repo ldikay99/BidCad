@@ -16,7 +16,29 @@
 
 ---
 
+## 2026-12-25
+
+### 2026-12-25 01:27 -05 — Engine 22 delivered: a model that builds itself, rooms and people of a plan, faster 3D files
+- **What changed:** P11.45 (first part): a film in which the model builds itself. P11.46c: steps, paths, rugs and columns of a plan in 3D; a room that does not close is told. P11.38: people have a face, posts stand on their foot, two entries with one id are told, nothing hangs on a wall against a neighbour. P11.24: 3D files written with less work, a busy engine is not taken for a stopped one. P15.9a: the file that says what an AI may do on the web. P15.2a (first part): the frame of the server.
+- **Files:** crates/{engine,scene,io,render-gpu,mcp,server-core,web-protocol,wasm*}, apps/server, packages/{engine-client,workbench,i18n}, e2e, docs/performance
+- **Commits:** 08dde637 to 7c163a3a (25)
+- **Gate:** not the full gate. Rust 1158/1158 of the touched crates and 143/143 of the graphics card part (3 skipped); layers, branding and types clean; browser 57 tests of 17 files: 55 at once, 2 after a correction of the tests (one dragged on the new switch for walking, then on the palette by my first correction; one waited 5 s on a busy computer)
+- **Push:** pushed to origin/main as 7c163a3a
+- **Agents/models:** rust-core, mcp, wasm-bridge, gpu-renderer and backend engineers (opus), orchestrator (opus)
+- **Cleanup:** modules of engine 20 removed, 21 and 22 kept until the final suite
+- **Notes:** The brightness difference of a film that failed once (3.68 against 2.0) was not found: its test passed 12 of 12 repetitions; stays open in P11.45. The development server did not answer for about 30 s while it reloaded the new files. The owner's BidCad was then checked itself: 15 of 15 browser tests (doors, panels, PDF, split view, timeline and video, walking).
+
 ## 2026-12-24
+
+### 2026-12-24 22:13 -05 — The design of the web version accepted, the plan of resources started
+- **What changed:** P15.1: ADR-0009 accepted after two security reviews (19 and 7 findings, all worked in or openly accepted). docs/architecture/resources.md: the customer's computer does all 2D and 3D work, 1,000 steps of history and a version every 200, no copy outside the server for now (R-95). P15.2 split in two; the old text about identity and an engine on the server is out of plan.md and the server agent's instructions. All 863 browser tests of the interface pass on the joining branch (853 at the first run, 10 when repeated with less load).
+- **Files:** docs/adr/0009, docs/architecture/{resources,server-baseline}.md, REGLAS.md (R-94, R-95), TAREAS.md, plan.md, .claude/agents/backend-engineer.md, .claude/skills/axum-backend
+- **Commits:** 734e2f62 and this one
+- **Gate:** documents only on main; engine 22 not delivered yet
+- **Push:** with this entry
+- **Agents/models:** software-architect (opus) twice, security-auditor (opus), orchestrator (opus)
+- **Cleanup:** worktrees and branches of P15.1b, P15.1c and P11.46c removed
+- **Notes:** Running: P15.5a, P15.14a, P15.23a, P15.24, P11.24, P11.38, P11.45; starting: P15.2a, P15.9a, P15.19 on paper.
 
 ### 2026-12-24 21:22 -05 — The company's server measured, read only; rules R-87 to R-93
 - **What changed:** Looked at the company's server without changing anything: 4 cores at 15 to 19 % on average, 9.1 GB of memory and 127 GB of disk free, 49 containers. Disk is what limits BidCad there. New rules: no rate limit on MCP, nothing happens twice, architecture documents by all trades, the customer's computer does all 2D and 3D work, everything written in the project and not in an AI's memory.

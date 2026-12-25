@@ -26,6 +26,8 @@ export const CHANNELS = [
   "exposure",
   "sunAltitude",
   "sunAzimuth",
+  "plan",
+  "build",
 ] as const;
 
 export function channelNames(t: T): Readonly<Record<string, ChannelName>> {
@@ -43,6 +45,8 @@ export function channelNames(t: T): Readonly<Record<string, ChannelName>> {
     exposure: { name: t("Brightness"), digits: 1 },
     sunAltitude: { name: t("Sun height"), digits: 0 },
     sunAzimuth: { name: t("Sun direction"), digits: 0 },
+    plan: { name: t("Plan drawn"), digits: 2 },
+    build: { name: t("Model built"), digits: 2 },
   };
 }
 

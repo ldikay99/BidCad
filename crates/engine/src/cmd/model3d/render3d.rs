@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use bidcad_doc::{Drawing, EntityKind, Grade3d, Handle, Shape3d};
 use bidcad_geom::Vec3;
-use bidcad_scene::tour::Tracks;
+use bidcad_scene::tour::{Stage, Tracks};
 use bidcad_scene::{SAVED_SHAPE, SceneCamera};
 use serde_json::{Map, Value, json};
 
@@ -50,6 +50,8 @@ pub struct Render3d {
     pub automatic: bool,
     /// The moment, seconds: water, rain and signs that move are where they are then.
     pub time: f64,
+    /// How much of the model is there, in a film in which it is built (`bidcad_scene::tour::built`).
+    pub built: Option<Stage>,
 }
 
 /// A picture made.
@@ -233,7 +235,8 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let small = |v: u64| u32::try_from(v).unwrap_or(1);
     let grade = grade(s, p, &shot)?;
     let automatic = super::flag(CMD, p, "automatic", false)?;
-    let what = Render3d { shot, width: small(width), height: small(height), samples: small(samples), time, grade, automatic };
+    let built = moves.as_ref().filter(|m| m.0.builds()).map(|(tracks, at)| tracks.stage(*at));
+    let what = Render3d { built, shot, width: small(width), height: small(height), samples: small(samples), time, grade, automatic };
     let Some(render) = RENDER.get() else {
         return Err(refused(
             CMD,

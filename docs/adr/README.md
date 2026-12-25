@@ -14,7 +14,8 @@ Each record captures one architectural decision: the context, the decision, the 
 | [0006](0006-local-runtime-and-ports.md) | Local runtime, services and ports | Accepted | 2026-10-22 |
 | [0007](0007-3d-engine.md) | The 3D engine | Accepted | 2026-12-22 |
 | [0008](0008-gpu-path-tracer.md) | The path tracer on the graphics card | Accepted | 2026-12-22 |
-| [0009](0009-web-accounts-sessions-and-ai.md) | BidCad on the web: accounts, one place at a time, saving, AI connection, companies and memberships | Proposed | 2026-12-24 |
+| [0009](0009-web-accounts-sessions-and-ai.md) | BidCad on the web: accounts, one place at a time, saving, AI connection, companies and memberships | Accepted | 2026-12-24 |
+| [0011](0011-hosting.md) | Hosting: how BidCad stands on the company's server, and how a new version gets there | Proposed | 2026-12-24 |
 
 ## Writing a record
 

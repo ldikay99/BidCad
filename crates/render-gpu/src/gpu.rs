@@ -392,6 +392,7 @@ impl Gpu {
                     wgpu::StencilState { front: f, back: f, read_mask: 1, write_mask: 0 }
                 }
             };
+            bidcad_scene::alive::alive();
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),

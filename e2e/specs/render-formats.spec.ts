@@ -65,9 +65,9 @@ test("shapes, the frame in the view and the file types", async ({ page }) => {
 
   // Dragging in the dimmed part and in the picture both turn the view.
   const cube = page.getByTestId("view-cube");
-  // Between the palette and the switch of the views.
+  // Right of the palette and of the hints; above, below the switches for walking and for the views.
   const x = surface.x + surface.width * 0.66;
-  for (const y of [surface.y + 8, surface.y + surface.height / 2]) {
+  for (const y of [surface.y + 60, surface.y + surface.height / 2]) {
     const before = await cube.getAttribute("data-camera");
     await page.mouse.move(x, y);
     await page.mouse.down();

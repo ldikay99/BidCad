@@ -360,6 +360,8 @@ struct NodeRec {
     /// Level of detail in the picture and in the shadow map.
     level: u8,
     shade: u8,
+    /// It shows below this height only, metres: [`View3d::build_up`].
+    top: f64,
 }
 
 /// Time for simpler copies of meshes in one frame, ms: at least, and at most where a picture takes long.
@@ -404,6 +406,8 @@ pub struct View3d {
     layer_colors: HashMap<String, [u8; 3]>,
     selected: HashSet<Handle>,
     hovered: Option<Handle>,
+    /// Where objects are while the model is built.
+    built: moving::Built,
     /// Parts of objects a hand is on, by their numbers in the scene ([`Self::light`]).
     lit: Vec<usize>,
     /// Scene point the GPU's f32 positions are relative to.
@@ -577,6 +581,7 @@ impl View3d {
             over: Over3d::default(),
             path: Marks::default(),
             marks: Marks::default(),
+            built: moving::Built::default(),
             section_box: None,
             section_plane: None,
             planes: Vec::new(),
@@ -713,6 +718,7 @@ impl View3d {
             self.meshes.push(rec);
         }
         self.large = large;
+        self.built = moving::Built::default();
         self.nodes.clear();
         for (i, n) in scene.nodes.iter().enumerate() {
             let Some(&(mesh, dress)) = slot.get(n.mesh as usize) else { continue };
@@ -736,6 +742,7 @@ impl View3d {
                 free: detail::stands_free(n.category),
                 level: 0,
                 shade: 0,
+                top: f64::INFINITY,
             });
         }
         // In a large scene neighbours follow each other: those in view are drawn together.
@@ -792,8 +799,10 @@ impl View3d {
     fn refresh(&mut self) {
         for n in &mut self.nodes {
             let Some(s) = self.scene.nodes.get(n.source as usize) else { continue };
-            n.visible =
-                !(self.hidden_categories.contains(&s.category) || self.hidden_layers.contains(&s.layer) || self.hidden_handles.contains(&n.handle));
+            n.visible = !(n.top == moving::GONE
+                || self.hidden_categories.contains(&s.category)
+                || self.hidden_layers.contains(&s.layer)
+                || self.hidden_handles.contains(&n.handle));
             let hovered = self.hovered == Some(n.handle) || self.lit.contains(&(n.source as usize));
             n.flags = u32::from(self.selected.contains(&n.handle)) | u32::from(hovered) << 1 | u32::from(n.place.mirrored) << 2;
             n.color =

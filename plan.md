@@ -109,7 +109,7 @@ All versions below were checked against the registries on 2026-10-22. Rule: **al
 | DWG | `acadrust` (server only, unmodified) | 0.6.6 |
 | HTTP server | `axum` + `tokio` + `tower-http` | 0.8.9 / 1.54.1 / 0.7.1 |
 | Database | PostgreSQL + `sqlx` (compile-time checked queries, migrations) | 18 / 0.9.0 |
-| Object storage | `object_store` (local FS in dev, any S3-compatible in prod) | 0.14.2 |
+| Object storage | `FileStore`, a small interface of our own: the folder of the machine now, any S3-compatible service later (ADR-0009 §3.6) | own |
 | Host context | No own auth (REGLAS R-33): `HostContextProvider` — local single workspace, or HMAC-signed context from the host's same-origin proxy (`hmac` + `sha2`) |
 | API contract | `utoipa` (+ `utoipa-axum`) → OpenAPI 3.1 → generated TS client | 6.0.0 |
 | MCP | `rmcp` (streamable HTTP transport) | 3.6.0 |
@@ -148,7 +148,7 @@ All versions below were checked against the registries on 2026-10-22. Rule: **al
 | Local ports | web dev 47310 · web preview/E2E 47311 · API 47320 · PostgreSQL 47332 · dev SMTP 47325 · dev mail UI 47326 — all `127.0.0.1` (REGLAS D-08) |
 | Reverse proxy / TLS | Caddy (automatic HTTPS, HTTP/3, sets COOP/COEP/CSP headers) |
 | Database | `postgres:18-alpine` |
-| Object storage (prod) | Any S3-compatible service through `object_store`; dev uses the local filesystem backend |
+| Object storage (prod) | The folder of the machine through `FileStore`; an S3-compatible service later (R-95) |
 | Images | Multi-stage builds; runtime on `gcr.io/distroless/cc-debian13` (server) and Caddy (static web) |
 | CI | GitHub Actions (when the remote exists) running `scripts/gate.sh` |
 | Observability | OpenTelemetry → any OTLP collector; structured JSON logs |
@@ -275,7 +275,7 @@ Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` o
 │ collaboration hub (per-drawing authority runs the same engine)        │
 │ MCP endpoint (streamable HTTP) · rate limits · audit log              │
 └────────┬─────────────────────────────┬────────────────────────────────┘
-         │ PostgreSQL 18               │ object_store (FS / S3-compatible)
+         │ PostgreSQL 18               │ FileStore (folder, later S3)     
 ```
 
 ### 5.2 Engine worker
@@ -310,17 +310,16 @@ Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` o
 ### 5.6 Never crash, never lose work
 1. Engine discipline inherited: no `unwrap/expect/panic!/unreachable!/todo!/unimplemented!` in production code, no `unsafe`, hostile-input rules, bounded recursion, regression test for every crash fix. Enforced by crate-level `#![deny(clippy::unwrap_used, …)]` and the gate.
 2. Worker containment: if the engine worker traps (wasm `unreachable`, OOM), the main thread receives `error`/`crash`, keeps the UI alive, spawns a new worker and **restores from the journal**.
-3. Journal: after every committed revision the worker appends the `committed` records (ADR-0005) to an IndexedDB op-log and writes a full DXF snapshot every N ops or T seconds (configurable `SAVETIME`). Recovery = last snapshot + replay ops (deterministic engine).
-4. Server: each request handler runs the engine in a blocking task with timeouts and memory caps; panics are caught (`panic=unwind` on native), logged, and turned into 500s without killing the process.
+3. Journal: after every committed revision the worker appends the `committed` records (ADR-0005) to an IndexedDB op-log and writes a full DXF snapshot every N ops or T seconds (configurable `SAVETIME`). Recovery = last snapshot + replay ops (deterministic engine). *From P15.5c on (ADR-0009 §3):* records hold the result of a step, and recovery is the last version plus the records, applied and not run.
+4. Server: it never runs the engine (R-90); panics are caught (`panic=unwind` on native), logged, and turned into 500s without killing the process.
 
-### 5.7 Backend (`apps/server` + `crates/server-core`) — headless, host-integrated
-**Changed 2026-12-24 (R-62 to R-70): BidCad has its own accounts, companies and memberships; ADR-0009 and phase 15 replace what this section says about identity.** Earlier design: Identity, tenancy and permissions belong to the host product it will be embedded in (BidFlow, R-34). The backend is designed as a **library first** (`bidcad-server-core` exposes `fn router(state, host: Arc<dyn HostContextProvider>) -> axum::Router`) so the same code can be mounted inside a future Rust backend of the host, and as a thin binary (`apps/server`) for standalone local use.
-- **Host context:** every request carries a `HostContext { tenant_id, project_id, user_id, display_name, permissions }` produced by a pluggable `HostContextProvider`: `LocalProvider` (standalone localhost: one fixed local workspace, full permissions) and `TrustedProxyProvider` (the host's same-origin proxy forwards signed headers `X-BidCad-Context` + HMAC with a shared secret, mirroring the host's internal-proxy-secret pattern). BidCad never trusts a tenant id sent by the browser itself.
-- **Resources:** `workspaces` (keyed by host `tenant_id` + `project_id`), `drawings`, `drawing_versions` (immutable, content-addressed blobs, author = host `user_id`), `markups`/`comments` (later), `jobs` (conversions/plots), `audit_log`.
-- **Endpoints (REST, OpenAPI 3.1, under `/api/v1`):** `/drawings` (list, upload DXF/DWG/SVG, download in DXF/DWG/PDF/SVG/PNG), `/drawings/{id}/versions` (list, get, restore), `/drawings/{id}/thumbnail`, `/convert` (DWG⇄DXF), `/plot`, `/health`, `/ready`; `/ws/drawings/{id}` (collaboration, identity from host context); `/mcp` (MCP streamable HTTP, protected by the host context / a local token in standalone mode).
-- **Security:** strict input limits (upload caps, DXF/DWG caps 512 MB), rate limits, HMAC verification of host context, CSP, COOP/COEP for cross-origin isolation, least-privilege DB role, secrets only from environment, audit log.
-- **Storage:** blobs stored by SHA-256 through `object_store` (local filesystem now; S3-compatible later); metadata in PostgreSQL; versions dedup.
-- **Collaboration model:** server-authoritative op log. Clients send engine commands (`cmd.execute` JSON form, deterministic) with their base revision; the per-drawing hub applies them to its own headless `Session`, assigns a sequence number and broadcasts; clients apply or rebase. Per-client handle leases, per-user op context, per-op state digests with resync, selective per-user undo; all transcendental math goes through one portable implementation (`libm`) so native hub and wasm clients stay bit-identical (ADR-0004). Presence (cursors, selections) is ephemeral; user names come from the host context.
+### 5.7 Backend (`apps/server` + `crates/server-core`)
+Rewritten 2026-12-24. The decision is ADR-0009 (`docs/adr/0009-web-accounts-sessions-and-ai.md`), the resources are in `docs/architecture/resources.md`. In short:
+- BidCad has its own accounts, companies, seats and memberships (R-62 to R-85). One account works at one place at a time.
+- **The server never runs the engine (R-90).** No conversion, thumbnail, plot, render, export or replay. It keeps bytes, checks who may read and write them, passes the messages of an AI to the open tab, and handles payments. `server_has_no_engine` proves it.
+- `crates/server-core` holds the services and the database access, `apps/server` the routes. PostgreSQL schema `bidcad`, a wall per owner in every query and in the database itself. Files only through `FileStore`.
+- Errors as RFC 9457; strict sizes; limits of attempts only for login, sign-up, recovery and mails, never for MCP (R-87); one key per action so that nothing happens twice (R-88).
+- Collaboration of several people in one drawing (ADR-0004) is not part of the first version.
 
 ### 5.8 Agents and automation surfaces
 - `bidcad-cli`: `info`, `convert`, `run --script`, `commands`, `mcp` (stdio), `perf`, `sample`.
@@ -328,6 +327,7 @@ Nothing below L5 depends on `wgpu`, `web-sys`, `wasm-bindgen`, `axum`, `tokio` o
 - Browser automation: a `window.__bidcad` test hook (dev/test builds only) to drive the worker from Playwright.
 
 ### 5.9 Integration with the host product (BidFlow) — design constraints
+**Since 2026-12-24 BidCad is a product of its own (R-62, R-66).** What follows about embedding the workbench stays true for the interface packages; what it says about identity and the backend no longer applies.
 Facts verified on the host repository (2026-10-22): React 19.3.1 + Next.js 16 App Router frontend with plain CSS and a strict nonce CSP (`frame-ancestors 'none'`, `X-Frame-Options: DENY`, no `unsafe-eval`), browser→API traffic through a same-origin proxy carrying the session; FastAPI backend (to be migrated by the owner to a stronger language), PostgreSQL 16, local-disk file storage, `organizations` as the tenancy unit, plans enter as `attachments` of `intakes`; DWG is stored but never previewed. Dev ports 3010 (web) and 8130 (API).
 - **Embed as a component, not an iframe:** `packages/workbench` builds to a framework-agnostic ES-module bundle exporting `mountBidCad(element, options)` and a React 19 component `<BidCadWorkbench />`; `apps/web` is just a thin standalone shell around it. No dependency on any meta-framework; works inside a Next.js client component.
 - **Host bridge (`options.host`):** `loadDrawing() → {bytes, name, format}`, `saveDrawing({bytes, format, name}) → {versionId}`, `onDirtyChange`, `onSelectionChange`, `onCommand`, `getContext() → HostContext`, `resolveAsset(path)` (xrefs/fonts). Standalone mode uses a local implementation backed by `bidcad-server`.
@@ -449,7 +449,7 @@ Goal: drawings, versions, conversion and plotting served by a reusable Rust back
 - P7.1 `apps/server` + `crates/server-core` scaffold: library router + thin binary, config from env, graceful shutdown, tracing, health/ready, RFC 9457 problem+json errors. — `backend-engineer`
 - P7.2 Schema (own PostgreSQL schema `bidcad`) + sqlx migrations (§5.7 resources), dev seed. — `backend-engineer`
 - P7.3 Host context: `HostContextProvider` trait, `LocalProvider`, `TrustedProxyProvider` (HMAC-signed context header), rate limits, input caps. — `backend-engineer` (review: `security-auditor`)
-- P7.4 Drawings and versions: upload, content-addressed blobs via `object_store`, version list/get/restore, thumbnails (server-side PNG render). — `backend-engineer`
+- P7.4 Drawings and versions: upload, content-addressed blobs via `FileStore`, version list/get/restore, thumbnails (server-side PNG render). — `backend-engineer`
 - P7.5 Conversion and plot services (DWG⇄DXF, PDF/PNG/SVG) running the engine in bounded blocking tasks with timeouts and memory caps. — `file-formats-engineer`
 - P7.6 OpenAPI generation + `packages/api-client` generation + TanStack Query hooks; contract test in the gate. — `backend-engineer`
 - P7.7 Web: local workspace browser (drawings list, versions panel, open/save to the server from the workbench) — no sign-in, no accounts. — `frontend-engineer`
@@ -533,36 +533,44 @@ Goal: sell BidCad as licences or memberships; AI-operable; customizable end to e
 Goal: BidCad is hosted and paid per person (R-62 to R-70). Everyone logs in at one place, never loses work, uses their own AI on the drawing that is open, and nobody reaches what belongs to another. Approved by the owner 2026-12-24.
 Replaces "no accounts" in §5.7, phase 7 and phase 13. Values the owner can still change: a place is given to another person at most once in 30 days; 7 days after a failed payment before read only.
 - P15.1 ADR-0009: accounts, one place at a time, tenancy, saving, MCP on the open drawing, memberships; threat model. — `software-architect`; review `security-auditor` (opus)
-- P15.2 Server base (P7.1), schema with an owner on every row checked by server and database (P7.2, row-level security), test databases (P7.9), and the table of isolation tests that fails the gate when a route has none. — `backend-engineer`; review `security-auditor` (opus)
-- P15.3 Accounts: sign up, mail confirmation, log in, recover and change password or mail (current password asked, notice by mail). — `backend-engineer`
-- P15.4 One place at a time: notice with browser and time, confirm or cancel, tabs of one browser are one place, session tied to a key the browser does not hand out. — `backend-engineer`; review `security-auditor` (opus)
+- P15.2a Frame and database: empty crates, all tables of ADR-0009 §8.1, roles, policies, `may`, `end_session`, `permissions.json`, SQL tests, `scripts/test-db.sh`. — `backend-engineer`
+- P15.2b Server base: configuration, connections, nothing twice (first part of P15.22), errors, messages of the socket, frame of the isolation tests, layer rule, gate stage, `server_has_no_engine`, S14. After the frame of P15.2a. — `backend-engineer`
+- P15.3 Accounts: sign up, mail confirmation, log in, recover and change password or mail (current password asked, notice by mail); finding 20 (login), 25 (which browser is new), S6, S7, S18 (mail), S19. — `backend-engineer`
+- P15.4 One place at a time: notice with browser and time, confirm or cancel, tabs of one browser are one place, session tied to a key the browser does not hand out; findings 20 (sockets), 26, S3, S5, S7. — `backend-engineer`; review `security-auditor` (opus)
 - P15.5 Continuous saving and versions on the server, built on the recovery journal; work done offline comes back as a version of its own and never overwrites newer work. — `wasm-bridge-engineer`
-- P15.5a Engine records that can be replayed alone (name of the drawing, paste after a snapshot, undo), digest, test over every command. Before the rest of P15.5. — `rust-core-engineer`
-- P15.5b Drawings, one writer each, log and versions on the server. — `backend-engineer`
-- P15.5c Journal per account and drawing, sealed, storage errors said, uploader, separate versions. — `wasm-bridge-engineer`
+- P15.5a Records that hold the result of a step, versions in the same exact format, digest, undo and redo as ordinary records, one call of an AI one step; one check for records and versions, tested with records changed at random, and every drawing a file gives passes it; every released format stays readable, sample files in the gate. — `rust-core-engineer`
+- P15.5b Drawings, one writer each, log and versions on the server; findings 21, 22, 25 (counted at every opening), S1, S2, S4, S11 to S13, S15, S18. — `backend-engineer`
+- P15.5c Journal per account and drawing, sealed, storage errors said, uploader, separate versions; finished files sealed (24); recovery after a crash from the same journal. — `wasm-bridge-engineer`
+- P15.5d Opening safely: version and records in a worker of its own with the checks of a file; what does not open shows the last good state; the engine keeps to the rights; a download makes a DXF and nothing else. After P15.5a and P15.9a. — `wasm-bridge-engineer`
+- P15.5e File storage of our own (R-96, ADR-0009 §3.6): parts that go on after a cut, sum compared before a file counts, never overwritten, on the disk before it is called saved, full or failing disk said and nothing lost, damaged files noticed, a missing disk refused; no known vulnerability, reviewed by the security auditor. Before P15.5b. — `backend-engineer`
 - P15.6 Handing over the session without loss: pending work goes up before the other place closes; tests that cut the network, close hard and take the session in the middle of a command. — `test-engineer`
 - P15.7 Pages: sign up, log in, "open elsewhere", drawings, versions, account. — `frontend-engineer`
-- P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session. — `mcp-engineer`; review `security-auditor` (opus)
+- P15.8 MCP connector: standard sign-in from the AI, permission asked on screen, one connection per account, short permissions that renew, works on the open drawing and stops with the session; finding 20 (open calls). — `mcp-engineer`; review `security-auditor` (opus)
 - P15.9 Short list of reviewed MCP tools for the web, no files of the computer; a test fails when another tool shows up; what the AI does is undone in one step; deleting and sharing ask the person. — `mcp-engineer`
 - P15.9a File of allowed tools and commands, with the test that fails for a new one. — `mcp-engineer`
-- P15.9b Calls of the AI in the open tab, one undo step each. After P15.8. — `mcp-engineer`
+- P15.9b Calls of the AI in the open tab, one undo step each. After P15.8; finding 26 (jobs of an AI). — `mcp-engineer`
 - P15.10 Companies: owner, administrator, member; places bought, given and taken back; drawings stay with the company. — `backend-engineer`
-- P15.11 Memberships: monthly, quarterly, yearly, part of a period, failed payment, read only but always able to open and download; payment provider behind one interface (provider open: owner decides the country). — `backend-engineer`
+- P15.11 Memberships: monthly, quarterly, yearly, part of a period, failed payment, read only but always able to open and download; payment provider behind one interface (provider open: owner decides the country); finding 23, S16, S17; can start after P15.2 with a pretended provider. — `backend-engineer`
 - P15.12 Final pass over the isolation tests of P15.2: each wall switched off in turn, former members, races. — `test-engineer`; review `security-auditor` (opus)
 - P15.13 Load: hundreds of simulated people with an AI; heavy work stays on the customer's computer; Times Square as the heavy file. — `performance-engineer`
 - P15.14 Formats: DWG on the web first (P7.5), then DGN, DWF and IFC; Revit and SketchUp files researched, no promise. — `file-formats-engineer`
+- P15.14b Objects of other programs (survey points, pipes, architectural walls and the like) are drawn from the picture stored with them in DWG and DXF: seen, printed, snapped to, kept unchanged, and said to be of another program. In one real site map they are 19,669 of 44,461 objects. — `file-formats-engineer`
+- P15.14c Sheets and views of files of other programs: the paper starts where the file says (margins, plot origin), on the screen and in print, so that the drawing is not 3 to 20 mm off; a file opens on the view it was saved with, and stray objects far away do not make it open as an empty screen. After P15.14a. — `file-formats-engineer`
 - P15.15 README as a product page and the manual in `docs/`, kept up to date with every delivery (R-65). — `docs-writer`
-- P15.16 Complete security review before opening to the public, by us and by somebody from outside (ADR-0009 §9.4). — `security-auditor`
+- P15.16 Complete security review before opening to the public (ADR-0009 §9.4), by us (R-98), each part by a reviewer who built none of it. — `security-auditor`
 - P15.17 Later: one-time codes and authenticator apps (R-67). — `backend-engineer`
 - P15.18 Help > Licenses: one plain list of the libraries that reach the customer, with licence and address, made from the lock files, and a check that fails when one is missing (R-74). — `compliance-auditor` + `frontend-engineer`
-- P15.19 ADR and setup of hosting: address, TLS, proxy, encrypted backups with a tested restore, monitoring, mail delivery. — `software-architect`
-- P15.20 Terms, privacy, export and deletion of an account, invoices. — `backend-engineer`
+- P15.19 Hosting. First on paper (ADR-0011): the seven points of ADR-0009 §8.4, alarms, mail, second address (S8, S9). Then a test system with invented drawings, reachable from outside, sign-up closed (S10), before P15.8. — `software-architect`
+- P15.19b Copy outside the server, storage outside for old versions, monthly test of a restore (ADR-0009 §8.7): planned, **not now** (R-95); starts only on the owner's word; S20. — `devops-engineer`
+- P15.20a Legal texts written by us (R-98): terms, privacy, agreement on customer data, renewals, leaks. — `general-purpose` (opus)
+- P15.20b Export and deletion of an account, invoices, stored consent. — `backend-engineer`
 - P15.21 Architecture documents in `docs/architecture/` with diagrams (R-89): overview and parts, hosting, data, processes step by step, states, roles and screens, security, operation, tests; one glossary; a check that every diagram is readable by GitHub. — `software-architect` with `backend-engineer`, `frontend-engineer`, `devops-engineer`, `test-engineer`, `security-auditor`, `docs-writer`
 - P15.22 Nothing happens twice (R-88): one key per action of a person, repeated requests answer the same, payment events once, a daily comparison with the payment provider, tests with double clicks and repeated, late and swapped events. — `backend-engineer`
 - P15.23 Plan of resources of the server (`docs/architecture/server-baseline.md`): share for BidCad, disk per person and history, where files live, copies, alarms, when to move to a server of its own; a test that proves no 2D, 3D, render or export ever runs on the server (R-90). — orchestrator + `devops-engineer`
-- P15.23a Measure the history with real steps (`docs/architecture/resources.md`): size of steps, versions and differences, block size and level of compression, time to open, small to huge drawings — `performance-engineer`
-- P15.23b Simulate 100, 500 and 1,000 people against the server program, use of memory, processor, connections and disk per person; after P15.5b — `performance-engineer`
-- P15.24 Exports keep what was chosen (R-94): a picture that does not fit in memory is made in parts instead of refused (`render3d.ts` `renderSize`); paper at the best quality no longer goes from 300 to 200 dpi by itself (`renderFormats.ts` `resolutionOf`); no other video container than the one shown and accepted; a render under way counts as activity for the logout of R-82. — `gpu-renderer-engineer`
+- P15.23a Measure the history with real steps (`docs/architecture/resources.md`): size of steps, versions and differences, block size and level of compression, time to open, small to huge drawings; block size at 4 MiB per drawing and 64 MiB per account, on the new records; confirms or corrects the 10 GB of the database. — `performance-engineer`
+- P15.23b Simulate 100, 500 and 1,000 people against the server program, use of memory, processor, connections and disk per person; after P15.5b; an AI at the highest speed for hours; the rows of 1,000 people fit the database. — `performance-engineer`
+- P15.24 Exports keep what was chosen (R-94): a picture that does not fit in memory is made in parts instead of refused (`render3d.ts` `renderSize`); paper at the best quality no longer goes from 300 to 200 dpi by itself (`renderFormats.ts` `resolutionOf`); no other video container than the one shown and accepted; a render under way counts as activity for the logout of R-82; a render counts as activity only if it began within 12 hours after the person's last touch. — `gpu-renderer-engineer`
+- P15.25 A smaller download: the engine is 8.0 MB gzip and 5.1 MB brotli, over its budget of 5.18 MB gzip and 3.5 MB brotli. Find what fills it, load parts such as 3D or LISP only when they are used if that pays, served compressed beforehand; no command and no speed is lost. — `performance-engineer`
 
 ### Phase 14 — BidCad as a program to sell (added 2026-12-22, owner request; executable and installer DROPPED by the owner 2026-12-24, R-62)
 Goal: one executable the customer opens; it shows BidCad in the browser from localhost and lets an AI drive it over MCP, without the project and without readable code. One payment. Nothing that runs on a customer's computer is impossible to copy: the aim is that copying costs more than buying.
@@ -575,7 +583,7 @@ Measured 2026-12-22: the browser engine still holds 196 internal source paths an
 - P14.6 Encrypted internal files, integrity check, and a hidden mark per customer that tells where a leaked copy came from. — `security-auditor` + `backend-engineer`
 - P14.7 One-payment licence: signed key that works offline and can move to another computer; whatever happens to the licence, the customer can always open and save their drawings. Builds on P13.1. — `software-architect` + `backend-engineer`
 - P14.8 Final test: an agent tries to rebuild the product from the executable alone; what it finds is fixed. — `security-auditor`
-Owner decisions before selling: (a) third-party licences: the reference project (MIT/Apache) and the libraries ask for their notices to be included in what is distributed, which R-25 forbids; proposal: a separate file inside the installer, reviewed by a lawyer; (b) trademark, code registration and terms of use; (c) updates included for ever or for one year (proposal: one year); (d) Windows first.
+Owner decisions before selling: (a) third-party licences: the reference project (MIT/Apache) and the libraries ask for their notices to be included in what is distributed, which R-25 forbids; proposal: a separate file inside the installer, reviewed by us (R-98); (b) trademark, code registration and terms of use; (c) updates included for ever or for one year (proposal: one year); (d) Windows first.
 Also pending, noted with it: test on a real phone, lighter engine download, MCP over the internet (P8.4), web API (Phase 7).
 
 Also in Phase Q: Q.13 colour picker for every swatch and an audit of controls that look interactive but are not (REGLAS R-39).

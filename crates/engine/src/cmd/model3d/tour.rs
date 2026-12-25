@@ -2,6 +2,7 @@
 //! ([`Shape3d::Tour`]); how the camera moves between them, what is in its way and the ready-made
 //! ones are in [`bidcad_scene::tour`].
 
+mod build;
 mod flight;
 mod keys;
 mod sheet;
@@ -487,6 +488,12 @@ fn keep_planned(cmd: &str, s: &mut Session, p: &Value, usual: &str, mut stops: V
     }
     if p.get("tour").is_some_and(|v| !v.is_null()) {
         let mut t = which(cmd, s, p)?;
+        // Night and rising walls had the times of the film they were made for.
+        if t.plan()["kind"] == "build"
+            && let Shape3d::Tour { tracks, .. } = &mut t.model.shape
+        {
+            tracks.clear();
+        }
         t.set(stops, closed);
         t.set_plan(plan);
         t.model.placement = bidcad_geom::Mat4::IDENTITY;
@@ -1155,7 +1162,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| guide::run(&CAMERAS)),
         CommandSpec::new("model3d.tour.new", "New Tour", run_new)
             .menu(&["3D", MENU, "New Tour"])
-            .params(concat!("{name?, stops?: [{", stop_fields!(), "}] (else the current 3D view; each may have `time`, seconds from the beginning, instead of `seconds`), tracks?: [{channel: exposure|sunAltitude|sunAzimuth, keys: [{time, value, ease?}]}], closed?, seconds? (whole tour), check?}", answer!()))
+            .params(concat!("{name?, stops?: [{", stop_fields!(), "}] (else the current 3D view; each may have `time`, seconds from the beginning, instead of `seconds`), tracks?: [{channel: exposure|sunAltitude|sunAzimuth|plan|build (how much of its lines and of the model is there, 0 to 1), keys: [{time, value, ease?}]}], closed?, seconds? (whole tour), check?}", answer!()))
             .interactive(|_| guide::run(&NEW)),
         CommandSpec::new("model3d.tour.edit", "Change Tour", run_edit)
             .menu(&["3D", MENU, "Change Tour"])
@@ -1203,6 +1210,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(keys::specs());
     v.extend(shots::specs());
     v.extend(flight::specs());
+    v.extend(build::specs());
     v.extend(video::specs());
     v.extend(sheet::specs());
     v

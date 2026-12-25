@@ -15,10 +15,15 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [dependencies]
-bidcad-doc = { workspace = true }
-bidcad-raytrace = { workspace = true }
 bidcad-raytrace-gpu = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# Of `wasm-render/src/finishing.rs`, which is a part of this module too.
+bidcad-doc = { workspace = true }
+bidcad-raytrace = { workspace = true }
 # The same version as the engine's module and the installed `wasm-bindgen` CLI.
 wasm-bindgen = "=0.2.129"
+
+[package.metadata.cargo-machete]
+# Used by a file of another crate (see above), where it does not look.
+ignored = ["bidcad-doc", "bidcad-raytrace"]
