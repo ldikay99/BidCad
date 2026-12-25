@@ -11,7 +11,7 @@ use bidcad_engine::cmd::{Video, VideoDevice, VideoQuality};
 use bidcad_render_gpu::view3d::{Device3d, Film3d, Lens3d, Look3d, Offscreen, Options3d, Place3d, Pose3d, Style3d, Textures3d, View3d};
 use bidcad_render_gpu::{Canvas, Rgba};
 use bidcad_scene::pattern;
-use bidcad_scene::tour::Pose;
+use bidcad_scene::tour::{Assembly, Pose, draw_plan};
 use bidcad_scene::{BuildOptions, build};
 
 use crate::opens::Opens;
@@ -37,6 +37,8 @@ pub struct Shooting {
     last: f64,
     cuts: Vec<f64>,
     opens: Opens,
+    /// The order in which the model is built, where the tour does.
+    built: Option<Assembly>,
     parts: Parts,
 }
 
@@ -146,6 +148,10 @@ impl Shooting {
         // What the tour opens is made with its inside.
         let mut scene = build(&v.doc, &BuildOptions { by_hand: v.tracks.by_hand(&v.doc, None), ..BuildOptions::default() });
         let opens = Opens::new(&mut scene, &v.tracks);
+        if v.tracks.draws_plan() {
+            draw_plan(&v.doc, &mut scene);
+        }
+        let built = v.tracks.builds().then(|| Assembly::new(&scene));
         view.set_scene(Arc::new(scene));
         view.set_style(Style3d::Shaded);
         let parts = Parts::of(v.quality);
@@ -157,7 +163,7 @@ impl Shooting {
         if stopped() {
             return Err(STOPPED.into());
         }
-        Ok(Shooting { screen, view, last: -1.0, cuts: v.motion.jumps(), opens, parts })
+        Ok(Shooting { screen, view, last: -1.0, cuts: v.motion.jumps(), opens, built, parts })
     }
 
     /// What draws, for the person.
@@ -193,6 +199,10 @@ impl Shooting {
         );
         for (node, place) in self.opens.at(&v.tracks, time) {
             self.view.move_node(node, &place, true);
+        }
+        if let Some(all) = &self.built {
+            let stage = v.tracks.stage(time);
+            self.view.build_up(|i| all.stand(i, stage));
         }
         // A new shot is another picture: nothing is left of the light of the last one.
         let cut = self.last < 0.0 || self.cuts.iter().any(|j| self.last < *j && *j <= time);

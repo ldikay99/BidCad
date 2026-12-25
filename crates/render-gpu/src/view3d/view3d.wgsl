@@ -63,7 +63,7 @@ struct Inst {
   a: vec4f,
   b: vec4f,
   c: vec4f,
-  color: vec4f,
+  color: vec4f, // w: how high it is built
   flags: u32, // 1 selected, 2 hovered, 4 mirrored, from 256 on how many it is laid over
   dress: u32, // where the materials of its parts begin
 }
@@ -87,7 +87,7 @@ fn object(node: u32, tag: u32) -> Inst {
   i.a = textureLoad(objects, at, 0);
   i.b = textureLoad(objects, at + vec2u(1u, 0u), 0);
   i.c = textureLoad(objects, at + vec2u(2u, 0u), 0);
-  i.color = vec4f(vec3f(f32(rgb >> 16u), f32((rgb >> 8u) & 255u), f32(rgb & 255u)) / 255.0, 1.0);
+  i.color = vec4f(vec3f(f32(rgb >> 16u), f32((rgb >> 8u) & 255u), f32(rgb & 255u)) / 255.0, last.w);
   i.flags = u32(last.y);
   i.dress = u32(last.z);
   return i;
@@ -138,6 +138,8 @@ fn is_cut(w: vec3f) -> bool {
   }
   return false;
 }
+// Cut away by the section, or higher than its object is built so far.
+fn is_gone(v: V) -> bool { return v.w.z > v.color.w || is_cut(v.w); }
 fn to_linear(c: vec3f) -> vec3f {
   return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
 }
@@ -243,25 +245,30 @@ fn mesh_corner(v: Vert, i: Inst) -> V {
   o.w = vec3f(select(p.xy, f.mid.xy + p.xy * reach, p.z > 0.5), f.ground.x);
   // Everything that stands on the ground hides it.
   o.at = over(to_clip(o.w), -2.0);
+  o.color = vec4f(0.0, 0.0, 0.0, 1e30);
   o.n = vec3f(0.0, 0.0, 1.0);
   o.uv = o.w.xy - f.mid.zw;
   return o;
 }
 @vertex fn vs_sun(@location(0) pos: vec3f, @location(3) tag: u32, @location(4) node: u32) -> V {
   var o: V;
-  o.w = place(object(node, tag), pos);
+  let i = object(node, tag);
+  o.w = place(i, pos);
+  o.color = i.color;
   o.at = vec4f(to_sun(o.w), 1.0);
   return o;
 }
 // The model from straight above, to know what stands under a roof.
 @vertex fn vs_roof(@location(0) pos: vec3f, @location(3) tag: u32, @location(4) node: u32) -> V {
   var o: V;
-  o.w = place(object(node, tag), pos);
+  let i = object(node, tag);
+  o.w = place(i, pos);
+  o.color = i.color;
   o.at = vec4f((o.w.xy - f.roof.xy) * f.roof.z, (f.high.x - o.w.z) * f.high.y, 1.0);
   return o;
 }
 @fragment fn fs_sun(v: V) {
-  if is_cut(v.w) { discard; }
+  if is_gone(v) { discard; }
 }
 
 // 0 in full shadow, 1 in the sun. A view without shadows has none under a roof (`inside`): it would shine through.
@@ -369,12 +376,13 @@ fn tint(c: vec3f, flags: u32) -> vec3f {
 
 // The inside of a cut solid shows as its cut face.
 @fragment fn fs_cap(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-  if is_cut(v.w) || front != ((v.flags & 4u) != 0u) { discard; }
-  return put(tint(f.cap.rgb, v.flags), 1.0);
+  if is_gone(v) || front != ((v.flags & 4u) != 0u) { discard; }
+  // Where it is being built it glows.
+  return put(tint(select(f.cap.rgb, vec3f(1.0, 0.63, 0.24), v.color.w < 1e20), v.flags), 1.0);
 }
 // Faces without the light of the scene, for weak computers: no images, no shadows.
 @fragment fn fs_plain(v: V) -> @location(0) vec4f {
-  if is_cut(v.w) { discard; }
+  if is_gone(v) { discard; }
   let style = i32(f.opt.x);
   if style == 3 { return put(tint(vec3f(1.0), v.flags), 1.0); }
   let eye = to_eye(v.w);
@@ -390,7 +398,7 @@ fn tint(c: vec3f, flags: u32) -> vec3f {
 }
 // Only the depth is written: faces that hide the lines behind them.
 @fragment fn fs_hide(v: V) -> @location(0) vec4f {
-  if is_cut(v.w) { discard; }
+  if is_gone(v) { discard; }
   return vec4f(0.0);
 }
 @fragment fn fs_mesh(v: V) -> @location(0) vec4f {
@@ -402,12 +410,12 @@ fn tint(c: vec3f, flags: u32) -> vec3f {
   let py = dpdy(v.w);
   let ux = dpdx(uv);
   let uy = dpdy(uv);
-  if is_cut(v.w) { discard; }
+  if is_gone(v) { discard; }
   return surface(v, m, tex, bump, Turn(px, py, ux, uy));
 }
 // The same for a material without images, from the list.
 @fragment fn fs_many(v: V) -> @location(0) vec4f {
-  if is_cut(v.w) { discard; }
+  if is_gone(v) { discard; }
   return surface(v, material(v.look), vec4f(1.0), vec3f(0.0, 0.0, 1.0), Turn(vec3f(0.0), vec3f(0.0), vec2f(0.0), vec2f(0.0)));
 }
 // How position and texture coordinates change from one pixel to the next.
@@ -505,6 +513,7 @@ struct E {
   @builtin(position) at: vec4f,
   @location(0) w: vec3f,
   @location(1) color: vec4f,
+  @location(2) @interpolate(flat) top: f32,
 }
 // Each end of an edge comes twice, with the other end; the corner number gives the side.
 @vertex fn vs_edge(@location(0) p: vec3f, @location(1) q: vec3f, @location(4) node: u32, @builtin(vertex_index) k: u32) -> E {
@@ -536,6 +545,7 @@ struct E {
   var o: E;
   o.at = ca + vec4f(off * f.size.zw * ca.w, 0.0, 0.0);
   o.w = w;
+  o.top = i.color.w;
   let mode = i32(f.opt.x);
   var c = vec4f(f.ink.rgb, 1.0);
   if mode == 5 { c = vec4f(mix(i.color.rgb, f.ink.rgb, 0.35), 0.8); }
@@ -548,17 +558,17 @@ struct E {
   return o;
 }
 @fragment fn fs_edge(v: E) -> @location(0) vec4f {
-  if is_cut(v.w) { discard; }
+  if v.w.z > v.top || is_cut(v.w) { discard; }
   return put(v.color.rgb, v.color.a);
 }
 @fragment fn fs_faint(v: E) -> @location(0) vec4f {
-  if is_cut(v.w) { discard; }
+  if v.w.z > v.top || is_cut(v.w) { discard; }
   return put(v.color.rgb, v.color.a * 0.16);
 }
 
 // Contact darkening: normals and log depth at half size, then sampled around each pixel.
 @fragment fn fs_pre(v: V) -> @location(0) vec4f {
-  if is_cut(v.w) { discard; }
+  if is_gone(v) { discard; }
   var n = normalize(v.n);
   if dot(n, to_eye(v.w)) < 0.0 { n = -n; }
   let z = max(dot(v.w - f.eye.xyz, f.fwd.xyz) - f.fwd.w, 0.0);
@@ -650,7 +660,7 @@ fn on_side(s: Side, c: vec4f, q: vec2f, size: vec2f) -> f32 {
 
 // Selection (red) and hover (green) silhouettes, then a line around them.
 @fragment fn fs_mask(v: V) -> @location(0) vec4f {
-  if is_cut(v.w) { discard; }
+  if is_gone(v) { discard; }
   return vec4f(f32(v.flags & 1u), f32((v.flags >> 1u) & 1u), 0.0, 1.0);
 }
 // A picture made elsewhere, in place of the model.

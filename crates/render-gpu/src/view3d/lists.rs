@@ -39,6 +39,8 @@ pub(super) struct Lists {
     pub edges: Vec<Draw>,
     /// Selected and hovered nodes.
     pub marked: Vec<Draw>,
+    /// Those that are built up to some height: their cut shows.
+    pub built: Vec<Draw>,
     pub nodes: u32,
 }
 
@@ -141,6 +143,10 @@ impl View3d {
                         Some(d) if d.mesh == mesh && d.last == k && d.copy == copy => d.last = k + 1,
                         _ => l.marked.push(whole(k, k + 1, copy)),
                     }
+                }
+                if n.top.is_finite() {
+                    let all = joined(m.copy(copy).1.iter());
+                    l.built.extend(all.iter().map(|&(start, count)| Draw { start, count, ..whole(k, k + 1, copy) }));
                 }
                 if self.style.edges() && !m.data.edges.is_empty() && px >= MIN_EDGE_PX {
                     match &mut edge_run {

@@ -394,6 +394,100 @@ fn a_film_says_when_something_moves_and_its_scene_can_open() {
     assert_eq!(s.meshes.iter().map(|m| m.pieces.len()).sum::<usize>(), 2);
 }
 
+/// The tower, and a tour in which its plan is drawn until second 1 and it is built from 1 to 3.
+fn building() -> (Facade, String) {
+    let (mut f, h) = facade();
+    let keys = |a: f64, b: f64| json!([{ "time": a, "value": 0, "ease": "linear" }, { "time": b, "value": 1 }]);
+    let changes = json!([
+        { "do": "track", "channel": "plan", "keys": keys(0.0, 1.0) },
+        { "do": "track", "channel": "build", "keys": keys(1.0, 3.0) },
+    ]);
+    exec(&mut f, "model3d.tour.change", json!({"tour": h, "changes": changes}));
+    go(&mut f, 1100.0);
+    (f, h)
+}
+
+#[test]
+fn a_tour_builds_the_model_in_the_view_and_leaves_the_drawing() {
+    use bidcad_scene::tour::Stand;
+    let (mut f, h) = building();
+    let doc = std::sync::Arc::clone(&f.session.state().unwrap().doc);
+    let objects = |f: &mut Facade| camera(f).view.objects;
+    assert_eq!((f.view3d.view.stands().len(), objects(&mut f)), (0, 1), "nothing is built before the tour is in the view");
+    let mut now = 1200.0;
+    let mut at = |f: &mut Facade, time: f64| {
+        tour(f, p::Tour3dParams { tour: Some(h.clone()), time: Some(time), ..act(A::Seek) });
+        for _ in 0..4 {
+            go(f, now);
+            now += 16.0;
+        }
+        let all = f.view3d.view.stands();
+        let count = |which: fn(&Stand) -> bool| all.iter().filter(|s| which(s)).count();
+        (all.len(), count(|s| *s == Stand::Gone), count(|s| matches!(s, Stand::UpTo(_))), count(|s| matches!(s, Stand::At(_))))
+    };
+    // The tower and the lines of its plan, of which none is there at first.
+    let (all, gone, ..) = at(&mut f, 0.0);
+    assert!(all >= 5 && gone == all, "{all} {gone}");
+    // One of them after the other, and then the plan is there before the tower is.
+    let (mut early, mut some) = (all, 0);
+    for time in [0.05, 0.1, 0.15, 0.2, 0.25] {
+        let (_, gone, cut, drawn) = at(&mut f, time);
+        assert!(gone <= early && cut == 0, "{time}: {gone} {cut}");
+        (early, some) = (gone, some + drawn);
+    }
+    assert!(some > 0 && early < all, "{some} {early}");
+    let (_, gone, cut, drawn) = at(&mut f, 1.0);
+    assert_eq!((gone, cut, drawn), (1, 0, 0));
+    let (_, _, cut, _) = at(&mut f, 1.4);
+    assert_eq!(cut, 1, "it is on its way up");
+    // The lines are none of the objects of the drawing.
+    assert_eq!(objects(&mut f), 1);
+    let (_, gone, cut, _) = at(&mut f, 4.0);
+    assert_eq!((gone, cut), (all - 1, 0), "it stands, and the lines are gone");
+    // Whoever closes the tour sees the drawing again, which nobody changed.
+    tour(&mut f, act(A::Close));
+    for _ in 0..4 {
+        go(&mut f, 3000.0);
+    }
+    assert!(f.view3d.view.stands().iter().all(|s| *s == Stand::There), "{:?}", f.view3d.view.stands());
+    assert_eq!(f.view3d.view.scene().nodes.len(), 1);
+    assert!(std::sync::Arc::ptr_eq(&doc, &f.session.state().unwrap().doc));
+}
+
+#[test]
+fn a_film_is_built_as_the_view_is() {
+    let (mut f, h) = building();
+    let (v, b) = ext(&mut f, ExtRequest::View3dFilm(p::Film3dParams { tour: h.clone(), fps: 10.0, shape: 1.5 })).unwrap();
+    let file: p::Film3dFile = serde_json::from_value(v).unwrap();
+    assert!(file.opens && file.tracks.contains("build") && file.tracks.contains("plan"), "{}", file.tracks);
+    let all: Vec<f64> = b.unwrap().chunks(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
+    let moved: Vec<usize> = all.chunks(p::FILM_NUMBERS).enumerate().filter(|(_, q)| q[14] == 1.0).map(|q| q.0).collect();
+    assert_eq!((moved.first(), moved.last()), (Some(&1), Some(&30)), "{moved:?}");
+    let scene = |f: &mut Facade, time: f64, film: bool| {
+        let q =
+            p::Scene3dParams { moment: Some(p::Tour3dMoment { tour: h.clone(), time }), shape: Some(1.5), film: Some(film), ..Default::default() };
+        let (_, b) = ext(f, ExtRequest::View3dScene(q)).unwrap();
+        bidcad_raytrace::scene_from_bytes(&b.unwrap()).unwrap()
+    };
+    // The scene of a whole film has everything and its lines; that of one moment what is there then.
+    let whole = scene(&mut f, 0.0, true).nodes.len();
+    assert!(whole >= 5);
+    assert_eq!(scene(&mut f, 0.0, false).nodes.len(), 0);
+    assert_eq!(scene(&mut f, 1.0, false).nodes.len(), whole - 1);
+    assert_eq!(scene(&mut f, 4.0, false).nodes.len(), 1);
+    // The tower is the highest of all.
+    let top = |s: &bidcad_scene::Scene| {
+        let of = |n: &bidcad_scene::Node| {
+            let at = |p: &[f32; 3]| n.transform.apply(bidcad_engine::geom::Vec3::new(p[0].into(), p[1].into(), p[2].into())).z;
+            let m = &s.meshes[n.mesh as usize];
+            m.indices.iter().map(|i| at(&m.positions[*i as usize])).fold(0.0, f64::max)
+        };
+        s.nodes.iter().map(of).fold(0.0, f64::max)
+    };
+    let (half, all) = (top(&scene(&mut f, 1.6, false)), top(&scene(&mut f, 4.0, false)));
+    assert!(half > 0.2 && half < all - 0.2, "{half} {all}");
+}
+
 #[test]
 fn a_tour_goes_on_without_what_was_erased() {
     let (mut f, h, w) = opening();

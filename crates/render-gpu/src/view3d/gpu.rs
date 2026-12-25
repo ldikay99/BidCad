@@ -561,7 +561,7 @@ pub(super) fn frame_bytes(v: &View3d, size: (u32, u32), linear_out: bool, sun: O
     let level = if set.ground_level.is_finite() { set.ground_level } else { 0.0 };
     let radius = ((hi - lo).len() / 2.0).max(5.0);
     let ground_radius = (radius * 4.0).max((pose.distance * 3.0).min(radius * 40.0));
-    let (mut near, mut far) = c.clip_range(lo, hi);
+    let (mut near, mut far) = v.reach().map_or_else(|| c.clip_range(lo, hi), |(lo, hi)| c.clip_range(lo, hi));
     let (hx, hy) = (tx * pose.distance, ty * pose.distance);
     // Within a pixel, for the pictures that make one image of a video.
     let [ox, oy] = v.shot.off;
@@ -1491,6 +1491,9 @@ impl Resources {
         if !v.planes.is_empty() {
             pass.set_pipeline(&self.pipes.cap);
             self.meshes(pass, v, (&lists.solid, BRIDGE), None, stats);
+        } else if !lists.built.is_empty() {
+            pass.set_pipeline(&self.pipes.cap);
+            self.meshes(pass, v, (&lists.built, 0), None, stats);
         }
         if ground && let Some(g) = self.materials.last() {
             pass.set_bind_group(2, g, &[]);
@@ -1570,7 +1573,8 @@ fn put_object(out: &mut Vec<u8>, v: &View3d, n: &super::NodeRec) {
     }
     // Whole numbers below 2^24 are exact.
     let [r, g, b] = n.color.map(u32::from);
-    put(out, &[(r << 16 | g << 8 | b) as f32, n.word() as f32, n.dress as f32, 0.0]);
+    let top = if n.top.is_finite() { (n.top - v.origin.z) as f32 } else { 1e30 };
+    put(out, &[(r << 16 | g << 8 | b) as f32, n.word() as f32, n.dress as f32, top]);
 }
 
 /// What every program has.

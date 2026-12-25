@@ -196,6 +196,19 @@ export function tourEngine(
       keys = [key(0)];
       return { handle: "A1", name: "Visit", ok: true, findings: [] };
     },
+    "model3d.tour.build": () => {
+      keys = fakeKeys([0, 4, 8]);
+      tracks = [
+        {
+          channel: "build",
+          keys: [
+            { time: 0, value: 0 },
+            { time: 2, value: 1 },
+          ],
+        },
+      ];
+      return { handle: "A1", name: "Model being built", ok: true, findings: [] };
+    },
     "model3d.tour.film": () => {
       keys = fakeKeys([0, 4, 4, 9], { 3: { cut: true } });
       return { handle: "A1", name: "Visit", ok: true, findings: [] };

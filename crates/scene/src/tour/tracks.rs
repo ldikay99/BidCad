@@ -1,22 +1,25 @@
-//! What else than the camera changes during a tour: the light of the sun, the exposure, and doors
-//! and drawers that open.
+//! What else than the camera changes during a tour: the light of the sun, the exposure, doors and
+//! drawers that open, and how far the model is built.
 
 use std::collections::BTreeMap;
 
 use bidcad_doc::{Drawing, Ease3d, EntityKind, Handle, MAX_TOUR_TRACKS, MAX_TRACK_KEYS, Scene3d, Track3d};
 
+use super::assembly::Stage;
 use super::motion::{eased, level_rate, slopes};
 use crate::moving::{self, ByHand, Mover};
 
 /// Begins the names of channels of things that open: [`opens`].
 const OPEN: &str = "open:";
 
-/// The channels of the light, with the lowest and highest value of their keys.
-pub const CHANNELS: [(&str, f64, f64); 3] = [
+/// The channels with a name of their own, with the lowest and highest value of their keys.
+pub const CHANNELS: [(&str, f64, f64); 5] = [
     (Track3d::EXPOSURE, -20.0, 20.0),
     (Track3d::SUN_ALTITUDE, -90.0, 90.0),
     // More than a turn: the sun of several days.
     (Track3d::SUN_AZIMUTH, -36_000.0, 36_000.0),
+    (Track3d::BUILD, 0.0, 1.0),
+    (Track3d::PLAN, 0.0, 1.0),
 ];
 
 /// What an `open:` channel moves: an object, and which of its parts.
@@ -152,6 +155,26 @@ impl Tracks {
     pub fn value(&self, channel: &str, time: f64) -> Option<f64> {
         let (lo, hi) = bounds(channel)?;
         self.list.iter().find(|c| c.name == channel)?.at(if time.is_finite() { time } else { 0.0 }).map(|v| v.clamp(lo, hi))
+    }
+
+    fn has(&self, channel: &str) -> bool {
+        self.list.iter().any(|c| c.name == channel)
+    }
+
+    /// Whether the model is built in it, or its plan drawn: objects are not always where they stand.
+    pub fn builds(&self) -> bool {
+        self.has(Track3d::BUILD) || self.draws_plan()
+    }
+
+    /// Whether the plan is drawn with light: the scene needs its lines
+    /// ([`BuildOptions::plan_light`](crate::BuildOptions)).
+    pub fn draws_plan(&self) -> bool {
+        self.has(Track3d::PLAN)
+    }
+
+    /// How far the model is built at a moment. Without a track all of it stands.
+    pub fn stage(&self, time: f64) -> Stage {
+        Stage { plan: self.value(Track3d::PLAN, time).unwrap_or(0.0), build: self.value(Track3d::BUILD, time).unwrap_or(1.0) }
     }
 
     /// Whether anything opens or closes in it.

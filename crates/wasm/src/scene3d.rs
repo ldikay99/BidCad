@@ -11,6 +11,7 @@ use bidcad_render_gpu::Rgba;
 use bidcad_render_gpu::view3d::{PatternUse, Textures3d, View3d, pattern_key};
 use bidcad_scene::moving::ByHand;
 use bidcad_scene::pattern::Baking;
+use bidcad_scene::tour::draw_plan;
 use bidcad_scene::{BuildOptions, Cache, Scene, Steps};
 
 use crate::render::now;
@@ -50,6 +51,9 @@ pub(crate) struct Making {
     pictures: [f64; 2],
     /// What is open in the view only.
     pub by_hand: BTreeMap<Handle, ByHand>,
+    /// With the lines of its plan, for a tour in which they are drawn; and how many the last scene has.
+    pub plan: bool,
+    pub lines: usize,
     /// The time, ms: another one in tests.
     pub clock: fn() -> f64,
 }
@@ -65,6 +69,8 @@ impl Default for Making {
             scene_ms: 0.0,
             pictures: [0.0; 2],
             by_hand: BTreeMap::new(),
+            plan: false,
+            lines: 0,
             clock: now,
         }
     }
@@ -72,6 +78,7 @@ impl Default for Making {
 
 /// A scene that is being made.
 struct Run {
+    doc: Arc<Drawing>,
     steps: Steps,
     started: f64,
     spent: f64,
@@ -105,7 +112,7 @@ impl Making {
     pub fn start(&mut self, view: &mut View3d, doc: &Arc<Drawing>, held: bool) {
         let started = (self.clock)();
         let options = BuildOptions { by_hand: self.by_hand.clone(), ..BuildOptions::default() };
-        let (steps, scene) = Steps::new(Arc::clone(doc), options, &mut self.cache, &|c, r| view.size_on_screen(c, r));
+        let (steps, mut scene) = Steps::new(Arc::clone(doc), options, &mut self.cache, &|c, r| view.size_on_screen(c, r));
         let colors: Vec<(String, Rgba)> = doc
             .layers
             .iter()
@@ -117,8 +124,9 @@ impl Making {
         view.set_layer_colors(&colors);
         let ms = (self.clock)() - started;
         let whole = steps.progress().1 == 0;
-        self.run = Some(Run { steps, started, spent: ms, shown: None, show_ms: ms, new: false, held });
+        self.run = Some(Run { doc: Arc::clone(doc), steps, started, spent: ms, shown: None, show_ms: ms, new: false, held });
         if whole {
+            self.lines = if self.plan { draw_plan(doc, &mut scene) } else { 0 };
             view.set_scene(Arc::new(scene));
             self.complete();
         }
@@ -192,14 +200,15 @@ impl Making {
     fn show(&mut self, view: &mut View3d) {
         let Some(r) = &mut self.run else { return };
         let t0 = (self.clock)();
-        let scene = r.steps.scene(&mut self.cache, &|c, radius| view.size_on_screen(c, radius));
+        let mut scene = r.steps.scene(&mut self.cache, &|c, radius| view.size_on_screen(c, radius));
+        let (done, total) = r.steps.progress();
+        self.lines = if self.plan && done == total { draw_plan(&r.doc, &mut scene) } else { 0 };
         view.set_scene(Arc::new(scene));
         let t = (self.clock)();
         r.show_ms = t - t0;
         r.spent += r.show_ms;
         r.shown = Some(t);
         r.new = false;
-        let (done, total) = r.steps.progress();
         if done == total {
             self.complete();
         }
@@ -310,6 +319,7 @@ mod tests {
     #[test]
     fn view3d_frames_far_apart_still_make_the_scene() {
         let mut r = Run {
+            doc: Arc::default(),
             steps: Steps::new(Arc::new(Drawing::default()), BuildOptions::default(), &mut Cache::default(), &|_, r| r).0,
             started: 0.0,
             spent: 0.0,
