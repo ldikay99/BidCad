@@ -216,7 +216,7 @@ create index uploads_open on uploads (finish_by) where state = 'open';
 create table audit_log (
   id          uuid primary key default gen_random_uuid(),
   tenant_id   uuid not null references tenants (id) on delete restrict,
-  kind        text not null check (kind in ('people', 'drawings', 'account')),
+  kind        text not null check (kind in ('people', 'drawings', 'account', 'support')),
   actor       uuid references accounts (id) on delete set null,
   person      uuid references accounts (id) on delete set null,
   drawing_id  uuid,
@@ -225,9 +225,13 @@ create table audit_log (
   action      text not null check (length(action) between 1 and 100),
   outcome     text not null check (length(outcome) between 1 and 100),
   count       integer not null default 1 check (count > 0),
+  -- Why one of us opened a drawing, and who had asked for it.
+  reason      text check (length(reason) between 1 and 500),
   created_at  timestamptz not null default now(),
   -- An administrator reads the lines about people. They must not name a drawing.
-  constraint only_drawings_name_a_drawing check (kind = 'drawings' or drawing_id is null)
+  constraint only_drawings_name_a_drawing check (kind in ('drawings', 'support') or drawing_id is null),
+  -- We never open a drawing without saying which and why (docs/legal/README.md, N11).
+  constraint support_says_what_and_why check (kind <> 'support' or (drawing_id is not null and reason is not null))
 );
 create index audit_log_read on audit_log (tenant_id, created_at desc, id desc);
 create index audit_log_actor on audit_log (actor);

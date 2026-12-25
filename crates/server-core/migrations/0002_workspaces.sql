@@ -46,7 +46,22 @@ create table payment_orders (
   payable_until     timestamptz not null,
   state             text not null default 'open' check (state in ('open', 'paid', 'applied', 'failed', 'cancelled')),
   provider_payment  text unique check (length(provider_payment) between 1 and 200),
+  -- Asked before paying, because the tax depends on it (docs/legal/README.md, N8). Either all of it or nothing.
+  bill_name         text check (length(bill_name) between 1 and 200),
+  bill_street       text check (length(bill_street) between 1 and 300),
+  bill_city         text check (length(bill_city) between 1 and 200),
+  bill_state        text check (bill_state ~ '^[A-Z]{2}$'),
+  bill_zip          text check (length(bill_zip) between 1 and 20),
+  bill_country      text check (bill_country ~ '^[A-Z]{2}$'),
+  -- Shown before the button. Empty until the provider has said them.
+  tax_cents         bigint check (tax_cents >= 0),
+  total_cents       bigint,
+  -- Given back so far. It can be a part (N6).
+  given_back_cents  bigint not null default 0 check (given_back_cents >= 0),
   created_at        timestamptz not null default now(),
+  constraint address_is_whole check (num_nonnulls(bill_name, bill_street, bill_city, bill_state, bill_zip, bill_country) in (0, 6)),
+  constraint total_is_the_sum check (num_nonnulls(tax_cents, total_cents) in (0, 2) and (total_cents is null or total_cents = net_cents + tax_cents)),
+  constraint not_more_back_than_paid check (given_back_cents = 0 or (state in ('paid', 'applied') and given_back_cents <= coalesce(total_cents, 0))),
   constraint period_has_length check (period_end > period_start),
   constraint not_payable_past_its_period check (payable_until <= period_end),
   constraint paid_by_a_payment check (state not in ('paid', 'applied') or provider_payment is not null),
@@ -58,6 +73,45 @@ create unique index one_order_per_period on payment_orders (tenant_id, period_st
 -- Two pages with a purchase show the same one.
 create unique index one_open_purchase on payment_orders (tenant_id) where purpose in ('first', 'seats') and state = 'open';
 create index payment_orders_open on payment_orders (created_at) where state in ('open', 'paid');
+
+-- What somebody agreed to: the proof (docs/legal/README.md, N1). The server adds lines and can neither change nor
+-- remove one. It stays 3 years, or 1 year after the end of the membership if that is longer; removing it afterwards is
+-- a function of P15.20b. Until then an account with such a line cannot be deleted.
+create table accepted_texts (
+  id           uuid primary key default gen_random_uuid(),
+  account_id   uuid not null references accounts (id) on delete restrict,
+  -- With a purchase: for which workspace and which order.
+  tenant_id    uuid references tenants (id) on delete restrict,
+  order_id     uuid,
+  -- 'terms', 'privacy', 'renewal', 'of_age' and so on. The words themselves stand in docs/legal, by version.
+  text         text not null check (length(text) between 1 and 64),
+  version      text not null check (length(version) between 1 and 64),
+  -- The language in which it was shown.
+  locale       text not null check (length(locale) between 2 and 35),
+  accepted_at  timestamptz not null default now(),
+  created_at   timestamptz not null default now(),
+  constraint order_with_its_workspace check (order_id is null or tenant_id is not null),
+  foreign key (tenant_id, order_id) references payment_orders (tenant_id, id) on delete restrict
+);
+create index accepted_texts_account on accepted_texts (account_id);
+create index accepted_texts_order on accepted_texts (tenant_id, order_id);
+
+-- Mails that the law wants before money is taken (N4, N5): each one once, and the proof that it went out. Kept 3 years.
+create table payment_reminders (
+  tenant_id    uuid not null references tenants (id) on delete restrict,
+  -- The end of the period it speaks of.
+  period_end   timestamptz not null,
+  kind         text not null check (kind in ('renewal', 'new_price')),
+  days_before  integer not null check (days_before between 1 and 366),
+  -- To whom. The mail itself is gone after 30 days.
+  account_id   uuid not null references accounts (id) on delete restrict,
+  mail_id      uuid references mail_outbox (id) on delete set null,
+  sent_at      timestamptz,
+  created_at   timestamptz not null default now(),
+  primary key (tenant_id, period_end, kind, days_before)
+);
+create index payment_reminders_account on payment_reminders (account_id);
+create index payment_reminders_mail on payment_reminders (mail_id);
 
 create table seats (
   id             uuid primary key default gen_random_uuid(),
@@ -101,12 +155,14 @@ create index invites_by on invites (invited_by);
 
 create table subscriptions (
   tenant_id     uuid primary key references tenants (id) on delete restrict,
-  status        text not null default 'pending' check (status in ('pending', 'active', 'payment_failed', 'read_only', 'disputed')),
+  status        text not null default 'pending' check (status in ('pending', 'active', 'payment_failed', 'read_only', 'disputed', 'blocked')),
   -- The price it was bought with. Ids are never used again (prices.json).
   price_id      text check (length(price_id) between 1 and 64),
   seats         integer not null default 0 check (seats >= 0),
   period_start  timestamptz,
   period_end    timestamptz,
+  -- The renewal was stopped. The status stays until the period ends, and until then it can be taken back.
+  cancelled_at  timestamptz,
   -- Set by the first failure only: a new try does not start the days again.
   failed_at     timestamptz,
   provider      text check (length(provider) between 1 and 64),
@@ -119,8 +175,9 @@ create table subscriptions (
 create index subscriptions_period on subscriptions (period_end);
 
 -- Copy of `drawings` in permissions.json (§4.4). Changed by a migration only; the server compares both at start.
+-- 'blocked': we ended it. Looking and downloading stay (docs/legal/README.md, N10). No payment may lift it.
 create table drawing_rights (
-  status      text not null check (status in ('pending', 'active', 'payment_failed', 'read_only', 'disputed')),
+  status      text not null check (status in ('pending', 'active', 'payment_failed', 'read_only', 'disputed', 'blocked')),
   relation    text not null check (relation in ('holder', 'owner')),
   seat        boolean not null,
   action      text not null check (action in ('look', 'download', 'edit', 'use')),
@@ -133,9 +190,9 @@ select status, line.relation, line.seat, action
     (array['active', 'payment_failed'], 'holder', true,  array['look', 'download', 'edit', 'use']),
     (array['active', 'payment_failed'], 'owner',  true,  array['look', 'download', 'edit', 'use']),
     (array['active', 'payment_failed'], 'owner',  false, array['look']),
-    (array['read_only', 'disputed'],    'holder', true,  array['look', 'download']),
-    (array['read_only', 'disputed'],    'owner',  true,  array['look', 'download']),
-    (array['read_only', 'disputed'],    'owner',  false, array['look', 'download'])
+    (array['read_only', 'disputed', 'blocked'], 'holder', true,  array['look', 'download']),
+    (array['read_only', 'disputed', 'blocked'], 'owner',  true,  array['look', 'download']),
+    (array['read_only', 'disputed', 'blocked'], 'owner',  false, array['look', 'download'])
   ) as line (statuses, relation, seat, actions),
   unnest(line.statuses) as status,
   unnest(line.actions) as action;

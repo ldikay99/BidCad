@@ -8,6 +8,12 @@ create table accounts (
   password_hash     text not null,
   name              text not null check (length(name) between 1 and 200),
   locale            text not null default 'en' check (length(locale) between 2 and 35),
+  -- Asked when signing up, also from people a company invites: which law applies, and how many people of a state a leak
+  -- concerns (docs/legal/README.md, N10 and N13). The program lets in the United States only.
+  country           text not null check (country ~ '^[A-Z]{2}$'),
+  state             text not null check (state ~ '^[A-Z]{2}$'),
+  -- "You may tell me of a leak by mail": since when. Voluntary, never a condition, and it can be taken back.
+  leak_by_mail_at   timestamptz,
   vault_salt        bytea not null check (octet_length(vault_salt) = 32),
   -- Raised by recovery and a new password: every link, ticket and known browser with an older number is dead.
   epoch             bigint not null default 0,

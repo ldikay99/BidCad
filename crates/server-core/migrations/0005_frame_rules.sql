@@ -3,6 +3,8 @@
 
 grant usage on schema bidcad to bidcad_app, bidcad_auth, bidcad_rules, bidcad_backup;
 grant select on memberships, subscriptions, seats, drawing_rights to bidcad_rules;
+-- Only for `for share`: PostgreSQL asks for the right to update a column before it locks a row. No function changes it.
+grant update (created_at) on memberships, subscriptions, seats to bidcad_rules;
 grant select, update on sessions, ai_connections, oauth_requests to bidcad_rules;
 grant select, insert, update, delete
   on drawings, drawing_leases, drawing_ops, drawing_history, drawing_versions, version_files, uploads, blobs, storage_growth

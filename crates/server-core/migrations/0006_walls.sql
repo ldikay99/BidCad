@@ -11,7 +11,7 @@ declare
   t text;
 begin
   foreach t in array array[
-    'memberships', 'seats', 'invites', 'subscriptions', 'payment_orders',
+    'memberships', 'seats', 'invites', 'subscriptions', 'payment_orders', 'accepted_texts', 'payment_reminders',
     'drawings', 'drawing_leases', 'drawing_ops', 'drawing_history', 'drawing_versions', 'version_files', 'uploads', 'blobs',
     'audit_log',
     -- Not of a workspace, but the role for content touches them: there it sees only the account that asks.
@@ -93,7 +93,8 @@ create policy look on audit_log for select to bidcad_app using (
 create policy add on audit_log for insert to bidcad_app with check (
   tenant_id = (select tenant()) and actor = (select account()) and kind = 'drawings'
   and exists (select 1 from drawings d where d.tenant_id = audit_log.tenant_id and d.id = audit_log.drawing_id));
-create policy add_any on audit_log for insert to bidcad_auth with check (tenant_id = (select tenant()));
+create policy add_any on audit_log for insert to bidcad_auth
+  with check (tenant_id = (select tenant()) and kind <> 'support');
 
 -- ---------------------------------------------------------------- once, and what a new browser opened
 grant select, insert, update (answer) on action_keys to bidcad_app;
@@ -162,6 +163,19 @@ create policy change on subscriptions for update to bidcad_auth
 create policy look on payment_orders for select to bidcad_auth using (tenant_id = (select tenant()));
 create policy make on payment_orders for insert to bidcad_auth with check (tenant_id = (select tenant()));
 create policy change on payment_orders for update to bidcad_auth
+  using (tenant_id = (select tenant())) with check (tenant_id = (select tenant()));
+
+-- What was agreed to: written in the name of the person who asks, never changed, never removed.
+grant select, insert on accepted_texts to bidcad_auth;
+create policy look on accepted_texts for select to bidcad_auth
+  using (tenant_id = (select tenant()) or account_id = (select account()));
+create policy make on accepted_texts for insert to bidcad_auth
+  with check (account_id = (select account()) and (tenant_id is null or tenant_id = (select tenant())));
+
+grant select, insert, update (mail_id, sent_at) on payment_reminders to bidcad_auth;
+create policy look on payment_reminders for select to bidcad_auth using (tenant_id = (select tenant()));
+create policy make on payment_reminders for insert to bidcad_auth with check (tenant_id = (select tenant()));
+create policy change on payment_reminders for update to bidcad_auth
   using (tenant_id = (select tenant())) with check (tenant_id = (select tenant()));
 
 -- ---------------------------------------------------------------- the copy before a change of the structure
