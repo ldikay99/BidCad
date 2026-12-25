@@ -1,11 +1,13 @@
 //! Scenes made one object at a time.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bidcad_doc::*;
-use bidcad_geom::Vec3;
-use bidcad_scene::{BuildOptions, Cache, Scene, Steps, build};
+use bidcad_geom::{Vec3, work};
+use bidcad_scene::{BuildOptions, Cache, Scene, Steps, build, build_watched};
 
 use crate::help::*;
 
@@ -92,6 +94,31 @@ fn steps_end_in_the_same_scene() {
             assert!(b.meshes.iter().any(|n| Arc::ptr_eq(m, n)));
         }
     }
+}
+
+#[test]
+fn a_scene_somebody_waits_for_is_the_same_and_can_be_stopped() {
+    let d = Arc::new(room());
+    let made = |cache: &mut Cache, most: usize| {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let to = Rc::clone(&told);
+        let tell = move |share: f64| {
+            to.borrow_mut().push(share);
+            to.borrow().len() >= most
+        };
+        let scene = work::watched(Rc::new(tell), || work::within(true, || build_watched(&d, &BuildOptions::default(), cache)));
+        (scene, told.take())
+    };
+    let mut cache = Cache::default();
+    let (scene, told) = made(&mut cache, 5);
+    assert!(scene.is_none() && told.len() == 5);
+    let kept = cache.len();
+    assert!(kept > 0, "what was made is not lost");
+    let (scene, told) = made(&mut cache, usize::MAX);
+    same(&scene.unwrap(), &build(&d, &BuildOptions::default()));
+    assert!(told.windows(2).all(|w| w[0] <= w[1]) && told.last() == Some(&1.0) && cache.len() > kept, "{told:?}");
+    // Nobody waits.
+    same(&build_watched(&d, &BuildOptions::default(), &mut Cache::default()).unwrap(), &build(&d, &BuildOptions::default()));
 }
 
 #[test]

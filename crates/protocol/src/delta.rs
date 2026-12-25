@@ -239,6 +239,8 @@ pub enum ErrorCode {
     Unsupported,
     TooLarge,
     Io,
+    /// The person stopped it on the way: it changed nothing (a script keeps what it did before).
+    Cancelled,
     Other,
 }
 

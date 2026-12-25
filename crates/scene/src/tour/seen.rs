@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use bidcad_doc::{Category3d, Handle};
-use bidcad_geom::{Vec2, Vec3};
+use bidcad_geom::{Vec2, Vec3, work};
 
 use super::shots::content;
 use super::{Motion, Pose, Room, Solids, heading};
@@ -78,6 +78,9 @@ fn spans(m: &Motion, is: impl Fn(&Pose) -> bool) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = Vec::new();
     let mut open = false;
     for i in 0..=n {
+        if work::stop(0.0) {
+            break;
+        }
         let now = is(&m.at(time(i)));
         match out.last_mut() {
             Some(l) if now && open => l.1 = time(i),

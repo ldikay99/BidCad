@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use bidcad_doc::{Category3d, Handle, TourStop3d};
-use bidcad_geom::{Vec2, Vec3};
+use bidcad_geom::{Vec2, Vec3, work};
 
 use super::fit::stop_at;
 use super::route::Ground;
@@ -634,8 +634,12 @@ impl<'a> Director<'a> {
     /// The best places to look at these from, the best first.
     fn frames(&self, eyes: &[Vec3], subjects: &[Subject], lenses: &[f64]) -> Vec<Rated> {
         let mut out: Vec<Rated> = Vec::new();
+        let all = (subjects.len() * eyes.len()) as f64;
         for (n, s) in subjects.iter().enumerate() {
-            for eye in eyes {
+            for (i, eye) in eyes.iter().enumerate() {
+                if work::stop((n * eyes.len() + i) as f64 / all * 0.6) {
+                    return Vec::new();
+                }
                 let v = s.middle() - *eye;
                 let away = v.len();
                 if away < s.size() * 0.45 + 0.6 || !away.is_finite() || self.solids.touching(*eye, 0.12) {
@@ -656,6 +660,9 @@ impl<'a> Director<'a> {
         let mut done: HashMap<(usize, i64), usize> = HashMap::new();
         let least = out.first().map_or(0.0, |q| q.0) - LENS_GAINS;
         for q in out.iter_mut().take_while(|q| q.0 >= least) {
+            if work::stop(0.6) {
+                return Vec::new();
+            }
             let Some(s) = subjects.get(q.2) else { continue };
             let v = (q.1.eye - s.middle()).xy();
             let side = done.entry((q.2, (v.y.atan2(v.x) / (TAU / 8.0)).floor() as i64)).or_insert(0);
@@ -714,6 +721,10 @@ impl<'a> Director<'a> {
         let mut worst = f64::INFINITY;
         let (mut sum, mut first, mut last) = (0.0, 0.0, 0.0);
         for i in 0..moments {
+            // It is not worth anything then.
+            if work::stop(0.0) {
+                return None;
+            }
             let part = i as f64 / (moments.max(2) - 1) as f64;
             let q = m.at(long * part);
             let (mut w, p) = if poor || kind == ShotKind::Reveal {
@@ -746,7 +757,10 @@ impl<'a> Director<'a> {
     fn shoot(&self, kind: ShotKind, seconds: f64, frames: &[Rated], subjects: &[Subject], least: f64) -> Option<(Shot, Frame)> {
         let mut found: Vec<(Shot, &Frame, &Subject, f64)> = Vec::new();
         let (mut most, poor) = (least, least == f64::NEG_INFINITY);
-        for (still, f, n) in frames.iter().take(MOVED) {
+        for (i, (still, f, n)) in frames.iter().take(MOVED).enumerate() {
+            if work::stop(i as f64 / MOVED as f64) {
+                return None;
+            }
             let Some(s) = subjects.get(*n) else { continue };
             // No move is much better than the place it is made from.
             if most > still + MOVE_GAINS {
@@ -807,10 +821,9 @@ impl<'a> Director<'a> {
         Some(Subject { handles: Vec::new(), lo, hi, name: OUTSIDE.into(), handle: None, outside: true, whole: true, less: 0.0 })
     }
 
-    /// The best shot of a kind of something.
-    pub fn shot(&self, kind: ShotKind, about: &About, seconds: f64) -> Result<Shot, String> {
-        let nothing = "No place was found from which the picture would be good: choose another object or room, or another kind of shot.";
-        let (frames, subjects) = match about {
+    /// Where something can be seen from, and what is to be seen of it.
+    fn looks_at(&self, about: &About) -> Result<(Vec<Rated>, Vec<Subject>), String> {
+        Ok(match about {
             About::Building => {
                 let s = vec![self.house_subject().ok_or("There is no building to show.")?];
                 (self.outside(&s), s)
@@ -869,9 +882,15 @@ impl<'a> Director<'a> {
                 let f = Frame { eye: q.eye, lens: super::lens_of(q.fov), middle: at, off: (0.0, 0.0), tilt: (-FRAC_PI_2, FRAC_PI_2), outside };
                 (vec![(0.0, f, 0)], vec![s])
             }
-        };
+        })
+    }
+
+    /// The best shot of a kind of something.
+    pub fn shot(&self, kind: ShotKind, about: &About, seconds: f64) -> Result<Shot, String> {
+        let nothing = "No place was found from which the picture would be good: choose another object or room, or another kind of shot.";
+        let (frames, subjects) = work::part(0.0, 0.7, || self.looks_at(about))?;
         let seen = matches!(about, About::Seen(_));
-        let found = self.shoot(kind, seconds, &frames, &subjects, if seen { f64::NEG_INFINITY } else { 0.0 }).map(|s| s.0);
+        let found = work::part(0.7, 1.0, || self.shoot(kind, seconds, &frames, &subjects, if seen { f64::NEG_INFINITY } else { 0.0 })).map(|s| s.0);
         // Who asks for what the view shows chose the picture.
         found
             .filter(|s| seen || s.score > 0.0)
@@ -881,16 +900,19 @@ impl<'a> Director<'a> {
     /// The best shot of these kinds of the building, or of a room, if it is better than `least`.
     pub(super) fn best(&self, kinds: &[ShotKind], room: Option<&Room>, seconds: f64, least: f64) -> Option<Shot> {
         let (frames, subjects) = match room {
-            Some(r) => self.inside(r),
+            Some(r) => work::part(0.0, 0.7, || self.inside(r)),
             None => {
                 let s = vec![self.house_subject()?];
-                (self.outside(&s), s)
+                (work::part(0.0, 0.7, || self.outside(&s)), s)
             }
         };
         let mut best: Option<Shot> = None;
-        for k in kinds {
+        let each = 0.3 / kinds.len() as f64;
+        for (i, k) in kinds.iter().enumerate() {
             let least = best.as_ref().map_or(least.max(0.0), |b| b.score);
-            if let Some((s, _)) = self.shoot(*k, seconds, &frames, &subjects, least).filter(|s| s.0.score > least) {
+            let from = 0.7 + each * i as f64;
+            let shot = work::part(from, from + each, || self.shoot(*k, seconds, &frames, &subjects, least));
+            if let Some((s, _)) = shot.filter(|s| s.0.score > least) {
                 best = Some(s);
             }
         }
@@ -919,7 +941,7 @@ impl<'a> Director<'a> {
     pub fn film(&self) -> Result<Vec<Shot>, String> {
         let mut out: Vec<Shot> = Vec::new();
         let house: Vec<Subject> = self.house_subject().into_iter().collect();
-        let around = self.outside(&house);
+        let around = work::part(0.0, 0.15, || self.outside(&house));
         let mut taken: Vec<Vec2> = Vec::new();
         // From another side than the ones before: the cosine of the angle between them is under `near`.
         let from_outside = |kinds: &[ShotKind], before: Option<ShotKind>, near: f64, taken: &mut Vec<Vec2>| -> Option<Shot> {
@@ -939,14 +961,17 @@ impl<'a> Director<'a> {
             taken.push((f.eye - m).xy().normalized());
             Some(s)
         };
-        out.extend(from_outside(&[ShotKind::Crane, ShotKind::HalfOrbit, ShotKind::PushIn], None, 1.0, &mut taken));
-        let second = from_outside(&[ShotKind::Slide, ShotKind::HalfOrbit, ShotKind::PushIn], out.last().map(|s| s.kind), 0.35, &mut taken);
+        out.extend(work::part(0.15, 0.2, || from_outside(&[ShotKind::Crane, ShotKind::HalfOrbit, ShotKind::PushIn], None, 1.0, &mut taken)));
+        let second = [ShotKind::Slide, ShotKind::HalfOrbit, ShotKind::PushIn];
+        let second = work::part(0.2, 0.25, || from_outside(&second, out.last().map(|s| s.kind), 0.35, &mut taken));
         out.extend(second);
 
         // The rooms with the best pictures, as many as the film has room for.
         let mut rooms: Vec<(f64, &Room, Vec<Rated>, Vec<Subject>)> = Vec::new();
-        for r in self.rooms.iter().take(MOST_ROOMS) {
-            let (f, s) = self.inside(r);
+        let each = 0.35 / self.rooms.len().clamp(1, MOST_ROOMS) as f64;
+        for (i, r) in self.rooms.iter().take(MOST_ROOMS).enumerate() {
+            let from = 0.25 + each * i as f64;
+            let (f, s) = work::part(from, from + each, || self.inside(r));
             let Some(best) = f.first().map(|f| f.0) else { continue };
             rooms.push((best + 0.12 * r.area.max(1.0).ln(), r, f, s));
         }
@@ -970,9 +995,11 @@ impl<'a> Director<'a> {
             Some((s, f))
         };
         let inside = out.len();
-        for (_, r, frames, subjects) in &rooms {
+        let each = 0.3 / rooms.len().max(1) as f64;
+        for (i, (_, r, frames, subjects)) in rooms.iter().enumerate() {
             let before = out.last().map(|s| s.kind);
-            let Some((shot, frame)) = make(frames, subjects, &mut used, before) else { continue };
+            let from = 0.6 + each * i as f64;
+            let Some((shot, frame)) = work::part(from, from + each, || make(frames, subjects, &mut used, before)) else { continue };
             let kind = shot.kind;
             out.push(shot);
             // A large room is worth a second look, from the other side or at something else.
@@ -995,7 +1022,7 @@ impl<'a> Director<'a> {
             out.remove(i);
         }
         let before = out.last().map(|s| s.kind);
-        let last = from_outside(&[ShotKind::Rise, ShotKind::PullOut, ShotKind::HalfOrbit], before, 0.88, &mut taken);
+        let last = work::part(0.9, 1.0, || from_outside(&[ShotKind::Rise, ShotKind::PullOut, ShotKind::HalfOrbit], before, 0.88, &mut taken));
         out.extend(last);
         if out.is_empty() {
             return Err("There is nothing to film: make rooms with furniture, or a building, first.".into());

@@ -22,7 +22,9 @@ pub mod tour;
 mod types;
 pub mod walk;
 
-pub use build::{BuildOptions, Cache, OnScreen, Steps, alike, build, build_with, building_plan, evaluate, letter_plan, metres_per_unit, solid};
+pub use build::{
+    BuildOptions, Cache, OnScreen, Steps, alike, build, build_watched, build_with, building_plan, evaluate, letter_plan, metres_per_unit, solid,
+};
 pub use plan_symbol::{
     DASH, PlanLine, PlanPen, PlanSymbol, PlanSymbols, Shows, SymbolLater, joins, joins_changed, mesh_box, outlines_first, plan_symbol,
 };

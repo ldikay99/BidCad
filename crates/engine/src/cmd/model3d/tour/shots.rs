@@ -1,20 +1,21 @@
 //! Ready-made shots and a short film of the building, as keys of a tour.
 
 use bidcad_doc::{Handle, MAX_TOUR_STOPS, TourStop3d};
+use bidcad_geom::work;
 use bidcad_scene::tour::{self as motion, About, Director, Motion, Shot, ShotKind, Solids};
 use serde_json::{Map, Value, json};
 
 use super::super::guide::{self, Guide, guide};
 use super::super::{flag, in_model_space, num_opt, per_metre, with};
 use super::{NAME, Tour, add, chosen_rooms, find, free_name, in_units, keep, keys, num, pose_of, range, tours, view_stop, which};
-use crate::cmd::{CommandSpec, bad, refused, str_param};
+use crate::cmd::{CommandSpec, bad, go_on, refused, str_param};
 use crate::{Result, Session};
 
 /// The model as the pictures of a shot see it: with the leaves of its doors as they are.
-fn model(s: &Session) -> Result<(bidcad_scene::Scene, Solids)> {
-    let d = s.doc()?;
-    let scene = super::built(d);
-    let solids = Solids::as_drawn(d, &scene);
+fn model(cmd: &str, s: &Session) -> Result<(bidcad_scene::Scene, Solids)> {
+    let scene = work::part(0.0, 0.3, || super::built_for(cmd, s))?;
+    let solids = work::part(0.3, 0.4, || s.doc().map(|d| Solids::as_drawn(d, &scene)))?;
+    go_on(cmd)?;
     Ok((scene, solids))
 }
 
@@ -117,9 +118,10 @@ fn run_shot(s: &mut Session, p: &Value) -> Result<Value> {
     let old = if named { Some(which(cmd, s, p)?) } else { None };
     let mut shot = {
         let rooms = motion::rooms(s.doc()?);
-        let (scene, solids) = model(s)?;
+        let (scene, solids) = model(cmd, s)?;
         let director = Director::new(&scene, &solids, &rooms);
-        let shot = director.shot(kind, &what, seconds);
+        let shot = work::part(0.4, 1.0, || director.shot(kind, &what, seconds));
+        go_on(cmd)?;
         match part {
             None => shot,
             // Where there is no place for it, the whole room.
@@ -161,8 +163,10 @@ fn run_film(s: &mut Session, p: &Value) -> Result<Value> {
     let dusk = flag(cmd, p, "dusk", false)?;
     let mut shots = {
         let rooms = motion::rooms(s.doc()?);
-        let (scene, solids) = model(s)?;
-        Director::new(&scene, &solids, &rooms).film().map_err(|e| refused(cmd, e))?
+        let (scene, solids) = model(cmd, s)?;
+        let found = work::part(0.4, 1.0, || Director::new(&scene, &solids, &rooms).film());
+        go_on(cmd)?;
+        found.map_err(|e| refused(cmd, e))?
     };
     call_outside(p, &mut shots);
     let stops = in_units(motion::cut_together(&shots), per);
@@ -210,10 +214,12 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("model3d.tour.shot", "Add Shot", run_shot)
             .menu(&["3D", MENU, "Add Shot"])
             .params("{kind: slide|pushIn|pullOut|reveal|halfOrbit|rise|crane|follow|still, tour? (else a new one when there is none), new? (begin a tour of this name with the shot), object?: handle | objects?: [handles] | room?: name or handle (also a part of an open room: kitchen, dining, living) | of?: building|view (view: what the 3D view shows, the default), seconds? (3 to 5), name? (of the shot), outside? (what a shot of the whole building is called), at? (seconds: after the shot that shows then; else at the end)} \u{2192} the answer of model3d.tour.keys, selected: [numbers of its keys], made: {kind, of, handle, score}. The place is chosen by looking at the picture: the subject on a third, nothing in the way, little bare wall")
-            .interactive(|_| guide::run(&SHOT)),
+            .interactive(|_| guide::run(&SHOT))
+            .long(),
         CommandSpec::new("model3d.tour.film", "Film of the Model", run_film)
             .menu(&["3D", MENU, "Film of the Model"])
             .params("{name?, tour? (put it in this one), seconds? (whole film), dusk? (the sun goes down in the last shot), outside? (what the shots of the whole building are called)} (6 to 10 shots with cuts: outside, the rooms with the best pictures, outside again) \u{2192} the answer of model3d.tour.keys, made: [{kind, of, handle, score}]")
-            .interactive(|_| guide::run(&FILM)),
+            .interactive(|_| guide::run(&FILM))
+            .long(),
     ]
 }

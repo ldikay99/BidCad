@@ -1,7 +1,7 @@
 import type { Loading, LoadingStage } from "@bidcad/protocol";
 import { Button, cx } from "@bidcad/ui-kit";
 import { useEffect, useState } from "react";
-import { useEngineSession, useEngineState } from "../../engine/index.ts";
+import { type EngineSession, useEngineSession, useEngineState } from "../../engine/index.ts";
 import { useI18n } from "../../i18n/index.ts";
 import { show3d } from "../three/actions.ts";
 import { useHalfBox } from "../three/split.ts";
@@ -14,6 +14,9 @@ const LINGER_MS = 150;
 
 /** Work that goes on beside a drawing that can already be used. */
 const BESIDE: ReadonlySet<LoadingStage> = new Set(["plants", "details"]);
+
+/** Those whose parts are things one can count; the others are told in hundredths. */
+const COUNTED: ReadonlySet<LoadingStage> = new Set(["scene", "plants", "details"]);
 
 /** What is on its way, `null` for nothing and for what lasts less than `delayMs`. */
 function useShown(now: Loading | null, delayMs: number): Loading | null {
@@ -45,6 +48,7 @@ function useStageText(): (stage: LoadingStage) => string {
     filming: t("Looking for the best shots…"),
     exporting: t("Writing the 3D file"),
     saving: t("Saving the drawing"),
+    working: t("Working…"),
   };
   return (stage) => what[stage];
 }
@@ -69,8 +73,26 @@ function Bar({ part }: { part: number | null }) {
   );
 }
 
+/** Esc ends work that can be ended, wherever the focus is. */
+function useEscStops(session: EngineSession): void {
+  const stops = useNow()?.stop !== undefined;
+  useEffect(() => {
+    if (!stops) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !session.stopWork()) return;
+      // It closes no dialog and clears no selection as well.
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [stops, session]);
+}
+
 /** The same for a dialog that covers the canvas while the engine does what it asked for. */
 export function LoadingLine({ delayMs = LOADING_DELAY_MS }) {
+  const { t } = useI18n();
+  const session = useEngineSession();
   const loading = useShown(useNow(), delayMs);
   const what = useStageText();
   if (loading === null) return null;
@@ -79,7 +101,12 @@ export function LoadingLine({ delayMs = LOADING_DELAY_MS }) {
       data-testid="loading-line"
       className="flex flex-col gap-1.5 border-t border-panel-border px-5 py-2 text-ui text-text-dim"
     >
-      {what(loading.stage)}
+      <span className="flex items-center justify-between gap-2">
+        {what(loading.stage)}
+        {loading.stop === undefined ? null : (
+          <Button onClick={() => session.stopWork()}>{t("Cancel")}</Button>
+        )}
+      </span>
       <Bar part={loading.total > 0 ? Math.min(1, loading.done / loading.total) : null} />
     </output>
   );
@@ -89,13 +116,14 @@ export function LoadingLine({ delayMs = LOADING_DELAY_MS }) {
  * What the canvas is waiting for: a file being read and drawn, the 3D view being prepared, a 3D model
  * being made, a file being written. It appears when that takes long enough to notice, says how far it is
  * when that is known, and never stands in the way: once the model can be used it shrinks to a note in the
- * corner while plants and textures arrive.
+ * corner while plants and textures arrive. Work that can be stopped has a Cancel button, and Esc does the same.
  */
 export function LoadingOverlay({ delayMs = LOADING_DELAY_MS, slowAfterMs = SLOW_STARTUP_MS }) {
   const { t } = useI18n();
   const session = useEngineSession();
   const what = useStageText();
   const loading = useShown(useNow(), delayMs);
+  useEscStops(session);
   const walking = useEngineState((s) => s.view3d?.walking ?? false);
   const model = useHalfBox("model");
   const visible = loading !== null;
@@ -108,12 +136,12 @@ export function LoadingOverlay({ delayMs = LOADING_DELAY_MS, slowAfterMs = SLOW_
   }, [visible, slowAfterMs]);
   if (loading === null) return null;
 
-  const { stage, done, total } = loading;
+  const { stage, done, total, stop } = loading;
   // The plan beside the 3D view can be used meanwhile.
   const box = stage === "scene" || BESIDE.has(stage) ? model : undefined;
   const known = total > 0;
   const part = known ? Math.min(1, done / total) : null;
-  const count = known ? t("{done} of {total}", { done, total }) : null;
+  const count = known && COUNTED.has(stage) ? t("{done} of {total}", { done, total }) : null;
   const bar = <Bar part={part} />;
 
   // The model can already be used: a note in the corner.
@@ -161,8 +189,14 @@ export function LoadingOverlay({ delayMs = LOADING_DELAY_MS, slowAfterMs = SLOW_
             </span>
           ) : null}
         </output>
-        {stage === "scene" ? (
-          <Button className="pointer-events-auto" onClick={() => void show3d(session, false)}>
+        {stage === "scene" || stop !== undefined ? (
+          <Button
+            className="pointer-events-auto"
+            onClick={() => {
+              if (stop === undefined) void show3d(session, false);
+              else session.stopWork();
+            }}
+          >
             {t("Cancel")}
           </Button>
         ) : null}

@@ -795,7 +795,7 @@ fn view3d_walls_stop_a_walker_and_doors_let_them_through() {
 fn heard(f: &mut Facade) -> Rc<RefCell<Vec<Option<p::Loading>>>> {
     let list = Rc::new(RefCell::new(Vec::new()));
     let to = Rc::clone(&list);
-    f.view3d.loading.sink = Some(Box::new(move |l| to.borrow_mut().push(l)));
+    f.view3d.loading.listen(Box::new(move |l| to.borrow_mut().push(l)));
     list
 }
 
@@ -806,8 +806,51 @@ fn a_search_for_shots_is_told_before_it_begins() {
     // Whether there is anything to film here is not the point.
     let ask = p::CmdExecuteParams { id: "model3d.tour.film".into(), params: json!({}) };
     let _ = f.handle(1, Request::CmdExecute(ask), None);
-    let told: Vec<_> = list.borrow().iter().map(|l| l.map(|l| l.stage)).collect();
+    let mut told: Vec<_> = list.borrow().iter().map(|l| l.map(|l| l.stage)).collect();
+    assert_eq!(list.borrow()[0].map(|l| l.total), Some(0));
+    told.dedup();
     assert_eq!(told, [Some(p::LoadingStage::Filming), None]);
+}
+
+#[test]
+fn the_page_stops_the_work_it_was_told_of() {
+    let (mut f, _) = facade();
+    let list = heard(&mut f);
+    let orbit = |f: &mut Facade| {
+        list.borrow_mut().clear();
+        let ask = p::CmdExecuteParams { id: "model3d.tour.orbit".into(), params: json!({}) };
+        let out = f.handle(1, Request::CmdExecute(ask), None).response;
+        (out, list.borrow().clone())
+    };
+    // No memory is shared: it is told how far the work is, and nothing stops it.
+    let (out, told) = orbit(&mut f);
+    assert!(out.ok.is_some() && told.iter().flatten().all(|l| l.stop.is_none()));
+    let shares: Vec<_> = told.iter().flatten().filter(|l| l.total > 0).map(|l| (l.done, l.total)).collect();
+    assert!(!shares.is_empty() && shares.windows(2).all(|w| w[0].0 < w[1].0 && w[1].0 <= 100 && w[1].1 == 100), "{shares:?}");
+    assert_eq!(told.last(), Some(&None));
+    // It is: whoever writes the number of this work into it stops it.
+    let flag = Rc::new(Cell::new(0));
+    let read = Rc::clone(&flag);
+    f.view3d.loading.stopped_by(Box::new(move || read.get()));
+    let (out, told) = orbit(&mut f);
+    let number = told.iter().flatten().find_map(|l| l.stop).unwrap();
+    assert!(out.ok.is_some(), "the number of nothing");
+    flag.set(number);
+    let (out, _) = orbit(&mut f);
+    assert!(out.ok.is_some(), "the number of work that is over");
+    flag.set(number + 2);
+    let before = f.session.doc().unwrap().model.iter().count();
+    let (out, told) = orbit(&mut f);
+    let e = out.err.unwrap();
+    assert_eq!((e.code, e.command.as_deref()), (ErrorCode::Cancelled, Some("model3d.tour.orbit")));
+    assert!(out.delta.committed.is_empty() && f.session.doc().unwrap().model.iter().count() == before);
+    assert_eq!((told.iter().flatten().filter(|l| l.stop.is_some()).count(), told.last()), (1, Some(&None)));
+    // A command that is not known to take long says so when it does.
+    list.borrow_mut().clear();
+    ok(&mut f, Request::CmdScript(p::TextParams { text: "model3d.tour.orbit\n\n\n\n\n".into() }));
+    let mut stages: Vec<_> = list.borrow().iter().map(|l| l.map(|l| l.stage)).collect();
+    stages.dedup();
+    assert_eq!(stages, [Some(p::LoadingStage::Working), None]);
 }
 
 thread_local! {

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bidcad_doc::{Category3d, Drawing, EntityKind, Handle, Model3d, OpeningKind, Shape3d, WallSide};
-use bidcad_geom::{Mat4, PolyVertex, Vec2, Vec3, point_in_polygon, shoelace};
+use bidcad_geom::{Mat4, PolyVertex, Vec2, Vec3, point_in_polygon, shoelace, work};
 use bidcad_mesh::{Bvh, TriMesh};
 
 use super::Motion;
@@ -281,6 +281,9 @@ impl Solids {
             ..Solids::default()
         };
         for (i, n) in scene.nodes.iter().enumerate() {
+            if work::stop(i as f64 / scene.nodes.len() as f64) {
+                break;
+            }
             let Some(mesh) = scene.meshes.get(n.mesh as usize) else { continue };
             let local = *boxes.entry(n.mesh).or_insert_with(|| box_of(mesh.positions.iter().map(|p| vec(*p))));
             if !(local.0.is_finite() && local.1.is_finite()) {

@@ -8,12 +8,14 @@
 //! [`RenderWatch::cancel`] flag is set or when it takes longer than the limit.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use bidcad_engine::cmd::{Render3d, Rendered3d, Shot, set_render3d};
 use bidcad_engine::doc::Drawing;
+use bidcad_engine::geom::work;
 use bidcad_scene::{SAVED_SHAPE, Scene, SceneCamera};
 
 /// What one picture may cost.
@@ -66,7 +68,7 @@ impl RenderLimits {
     }
 }
 
-/// Lets the caller of a command that renders stop it and follow it.
+/// Lets the caller of a command that renders, or works long in another way, stop it and follow it.
 #[derive(Clone, Default)]
 pub struct RenderWatch {
     /// Set it to stop the render.
@@ -113,8 +115,8 @@ pub fn limits() -> RenderLimits {
     LIMITS.read().ok().and_then(|l| *l).unwrap_or_else(RenderLimits::agent)
 }
 
-/// Run `f` with renders made on this thread watched by `watch`. Fields `watch` leaves empty keep
-/// those of an outer watch.
+/// Run `f` with renders and long commands made on this thread watched by `watch`: a command that is stopped answers
+/// that it was cancelled and changes nothing. Fields `watch` leaves empty keep those of an outer watch.
 pub fn watched<R>(watch: RenderWatch, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<RenderWatch>);
     impl Drop for Restore {
@@ -130,9 +132,17 @@ pub fn watched<R>(watch: RenderWatch, f: impl FnOnce() -> R) -> R {
         progress: watch.progress.or_else(|| outer.progress.clone()),
         deadline: watch.deadline.or_else(|| outer.deadline.clone()),
     };
+    let how = inner.clone();
     WATCH.with(|c| *c.borrow_mut() = inner);
     let _restore = Restore(Some(outer));
-    f()
+    let tell = move |share: f64| {
+        if let Some(p) = &how.progress {
+            p(share as f32);
+        }
+        let late = |d: &Arc<RwLock<Option<Instant>>>| d.read().is_ok_and(|d| d.is_some_and(|d| Instant::now() >= d));
+        how.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) || how.deadline.as_ref().is_some_and(late)
+    };
+    work::watched(Rc::new(tell), f)
 }
 
 /// The report of the last render on this thread, once.

@@ -486,18 +486,23 @@ fn schedule_tick(scope: DedicatedWorkerGlobalScope, engine: Rc<RefCell<Engine>>)
     }
 }
 
-/// The worker entry: create the engine, answer messages, and post `ready`.
+/// The worker entry: create the engine, answer messages, and post `ready`. `stop`: memory shared with the page (one
+/// number), through which it stops a command that takes long; without it such a command goes on to its end.
 #[wasm_bindgen(js_name = startWorker)]
-pub fn start_worker() -> Result<(), JsValue> {
+pub fn start_worker(stop: Option<js_sys::SharedArrayBuffer>) -> Result<(), JsValue> {
     let scope = worker_scope().ok_or_else(|| JsValue::from_str("startWorker must run in a dedicated worker"))?;
     let engine = Rc::new(RefCell::new(Engine::new()));
     let s2 = scope.clone();
-    if let Ok(mut e) = engine.try_borrow_mut() {
-        e.facade.view3d.loading.sink = Some(Box::new(move |loading| {
+    if let Ok(e) = engine.try_borrow() {
+        e.facade.view3d.loading.listen(Box::new(move |loading| {
             if let Ok(msg) = to_js(&WorkerMessage::Loading { loading }) {
                 post(&s2, &msg);
             }
         }));
+        if let Some(memory) = stop {
+            let flag = js_sys::Int32Array::new(&memory);
+            e.facade.view3d.loading.stopped_by(Box::new(move || js_sys::Atomics::load(&flag, 0).map_or(0, i32::cast_unsigned)));
+        }
     }
     let s2 = scope.clone();
     let on = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| on_message(&s2, &engine, ev.data()));

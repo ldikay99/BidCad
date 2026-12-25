@@ -1,6 +1,6 @@
 // The real engine in a module worker of headless Chromium. Needs `cargo xtask wasm --dev`.
-import type { DocSummary, StateDelta } from "@bidcad/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import type { DocSummary, Loading, StateDelta } from "@bidcad/protocol";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEngine, type EngineClient, type EngineOptions } from "../src/client.ts";
 import { EngineCrashed, EngineError } from "../src/errors.ts";
 import { indexedDbJournal, type Journal, memoryJournal } from "../src/journal.ts";
@@ -59,6 +59,65 @@ function until<T>(register: (resolve: (v: T) => void) => void, ms = 30_000): Pro
   });
 }
 
+/** Rooms with doors between them: looking for a flight through them takes a while. */
+async function house(c: EngineClient): Promise<void> {
+  await c.execute("new", { units: "metric" });
+  const wall = async (points: number[][], close = false) => {
+    const { value } = await c.execute("wall", { points, close, height: 2700, thickness: 150 });
+    return (value as { handles: string[] }).handles[0] as string;
+  };
+  const outer = await wall(
+    [
+      [0, 0],
+      [10000, 0],
+      [10000, 10500],
+      [0, 10500],
+    ],
+    true,
+  );
+  const south = await wall([
+    [0, 5000],
+    [10000, 5000],
+  ]);
+  const north = await wall([
+    [0, 6500],
+    [10000, 6500],
+  ]);
+  await wall([
+    [6000, 0],
+    [6000, 5000],
+  ]);
+  await wall([
+    [5000, 6500],
+    [5000, 10500],
+  ]);
+  const doors: [string, number][] = [
+    [south, 2500],
+    [south, 7500],
+    [north, 2000],
+    [north, 7500],
+    [outer, 15300],
+    [outer, 3200],
+  ];
+  for (const [at, offset] of doors) await c.execute("door", { wall: at, offset, width: 950 });
+  const rooms: [string, number, number, number, number][] = [
+    ["Living", 0, 0, 6000, 5000],
+    ["Kitchen", 6000, 0, 10000, 5000],
+    ["Corridor", 0, 5000, 10000, 6500],
+    ["Bedroom", 0, 6500, 5000, 10500],
+    ["Study", 5000, 6500, 10000, 10500],
+  ];
+  for (const [name, x0, y0, x1, y1] of rooms) {
+    const outline = [
+      [x0, y0],
+      [x1, y0],
+      [x1, y1],
+      [x0, y1],
+    ];
+    await c.execute("floor", { outline, thickness: 200, name });
+  }
+}
+
 describe("engine client", () => {
   it("starts the worker and speaks the protocol version", async () => {
     const c = engine();
@@ -96,6 +155,50 @@ describe("engine client", () => {
     const saved = await c.save({ binary: false, version: "R2018" });
     expect(said).toEqual(["saving", null]);
     expect(saved.bytes?.byteLength).toBe(saved.value.byteLength);
+  });
+
+  it("stops a command that takes long, and only that one", async () => {
+    expect(crossOriginIsolated, "as the app is served").toBe(true);
+    const c = engine();
+    await c.ready;
+    await house(c);
+    const told: Loading[] = [];
+    let stop = true;
+    c.onLoading((l) => {
+      if (l !== null) told.push(l);
+      // The worker is busy and reads no message now.
+      if (stop && l?.stop !== undefined) expect(c.stop()).toBe(true);
+    });
+    expect(c.stop(), "nothing is under way").toBe(false);
+    const before = (await c.call("selection.get")).delta.revision;
+    const e = await c.execute("model3d.tour.flight").catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(EngineError);
+    expect((e as EngineError).code).toBe("cancelled");
+    expect((e as EngineError).message).toContain("was cancelled. Nothing changed.");
+    expect((e as EngineError).delta?.committed).toEqual([]);
+    expect((await c.call("selection.get")).delta.revision).toBe(before);
+    stop = false;
+    const made = await c.execute("model3d.tour.flight");
+    expect(made.delta.committed).toHaveLength(1);
+    expect(told.some((l) => l.stage === "filming" && l.total === 100)).toBe(true);
+    expect(c.stop(), "it is over").toBe(false);
+  });
+
+  it("lets a command that takes long go on where page and worker share no memory", async () => {
+    vi.stubGlobal("crossOriginIsolated", false);
+    const c = engine();
+    await c.ready;
+    vi.unstubAllGlobals();
+    await house(c);
+    const told: Loading[] = [];
+    c.onLoading((l) => {
+      if (l !== null) told.push(l);
+      expect(c.stop()).toBe(false);
+    });
+    const made = await c.execute("model3d.tour.flight");
+    expect(made.delta.committed).toHaveLength(1);
+    expect(told.some((l) => l.stage === "filming" && l.total === 100)).toBe(true);
+    expect(told.every((l) => l.stop === undefined)).toBe(true);
   });
 
   it("sends cleared fields as null, as the generated types say (regression)", async () => {

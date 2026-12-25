@@ -3,7 +3,7 @@
 //! Everything a CAD kernel needs below the document model: vectors and affine transforms,
 //! bounding boxes, angles, lines, circular arcs (and polyline bulges), ellipses, NURBS splines,
 //! intersections, closest points, offsets and tessellation. All angles are radians,
-//! counter-clockwise from +X, as in DXF.
+//! counter-clockwise from +X, as in DXF. And [`work`]: how work that takes long is followed and stopped.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -18,6 +18,7 @@ pub mod region;
 mod spline;
 mod spline_fit;
 mod vec;
+pub mod work;
 
 pub use bounds::Bounds2;
 pub use boxtree::BoxTree;

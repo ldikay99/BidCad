@@ -1,3 +1,4 @@
+import { EngineError } from "@bidcad/engine-client";
 import { fakeCamera3d } from "@bidcad/engine-client/testing";
 import type { Loading } from "@bidcad/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -192,6 +193,27 @@ describe("the timeline", () => {
     await userEvent.click(await button(/^Model built.*0:02/));
     const value = await within(line).findByRole("textbox", { name: "Value" });
     expect((value as HTMLInputElement).value).toBe("1");
+  });
+
+  it("says nothing of an error to who stopped the search", async () => {
+    const { button, line, ran } = await open(
+      { keys: [] },
+      {
+        answers: {
+          "model3d.tour.build": () => {
+            throw new EngineError(
+              { code: "cancelled", message: "Nothing changed.", command: "model3d.tour.build" },
+              null,
+            );
+          },
+        },
+      },
+    );
+    await userEvent.click(await button("Film it being built"));
+    await waitFor(() => expect(ran("model3d.tour.build")).toHaveLength(1));
+    await button("Film it being built");
+    expect(within(line).queryByText("Nothing changed.")).toBeNull();
+    expect(within(line).queryByRole("alert")).toBeNull();
   });
 
   it("says that shots are looked for, whoever asked for them", async () => {

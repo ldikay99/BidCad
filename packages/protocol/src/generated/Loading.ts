@@ -8,4 +8,9 @@ export type Loading = { stage: LoadingStage, done: number,
 /**
  * 0: nobody knows how much there is.
  */
-total: number, };
+total: number, 
+/**
+ * The number that stops this work when it is written into the memory both threads see (`stop` of the engine's
+ * client does it). Absent: it goes on to its end.
+ */
+stop?: number, };

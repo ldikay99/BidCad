@@ -39,6 +39,13 @@ export default defineConfig({
       },
       {
         extends: true,
+        // As the app is served: only then the page and its worker share memory (`EngineClient.stop`).
+        server: {
+          headers: {
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Embedder-Policy": "require-corp",
+          },
+        },
         test: {
           name: "browser",
           include: ["test/**/*.browser.test.ts"],

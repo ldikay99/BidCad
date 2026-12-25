@@ -30,7 +30,15 @@ function report(phase: BootPhase): void {
   scope.postMessage(message);
 }
 
-function isInit(data: unknown): data is { type: "init"; wasmUrl?: string; role?: "engine" | "export" } {
+interface Init {
+  type: "init";
+  wasmUrl?: string;
+  role?: "engine" | "export";
+  /** Memory shared with the page, through which it stops a command that takes long. */
+  stop?: SharedArrayBuffer;
+}
+
+function isInit(data: unknown): data is Init {
   return typeof data === "object" && data !== null && (data as { type?: unknown }).type === "init";
 }
 
@@ -41,7 +49,7 @@ function isInit(data: unknown): data is { type: "init"; wasmUrl?: string; role?:
  */
 const HEARTBEAT_MS = 2_000;
 
-async function boot(wasmUrl: string | undefined, role: "engine" | "export"): Promise<void> {
+async function boot({ wasmUrl, role, stop }: Init): Promise<void> {
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   try {
     report("wasm");
@@ -55,7 +63,7 @@ async function boot(wasmUrl: string | undefined, role: "engine" | "export"): Pro
       return;
     }
     // Replaces `onmessage` and posts `ready`.
-    startWorker();
+    startWorker(stop);
     for (const data of early.splice(0)) {
       scope.dispatchEvent(new MessageEvent("message", { data }));
     }
@@ -69,7 +77,7 @@ scope.onmessage = (e: MessageEvent) => {
   if (isInit(e.data)) {
     if (!booting) {
       booting = true;
-      void boot(e.data.wasmUrl, e.data.role === "export" ? "export" : "engine");
+      void boot(e.data);
     }
     return;
   }

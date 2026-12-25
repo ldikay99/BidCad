@@ -249,6 +249,10 @@ fn refusals_and_sentences_keep_their_codes_without_the_technical_prefix() {
     let e = map::error(&s.execute("compare.next", &serde_json::json!({})).unwrap_err());
     assert_eq!((e.code, e.command.as_deref()), (ErrorCode::Disabled, Some("compare.next")));
     assert_eq!(e.message, "There is no comparison: run COMPARE first.");
+    // Who stops a command is not told of an error, and an AI knows that nothing changed.
+    let e = map::error(&engine::EngineError::Cancelled("model3d.tour.film".into()));
+    assert_eq!((e.code, e.command.as_deref()), (ErrorCode::Cancelled, Some("model3d.tour.film")));
+    assert_eq!(e.message, "Film of the Model was cancelled. Nothing changed.");
     // A refusal of the PDF commands keeps its code and sentence and says its reason.
     let points = serde_json::json!({"points": [[0, 0], [1, 0]], "length": 1});
     let e = map::error(&s.execute("pdf.scale", &points).unwrap_err());

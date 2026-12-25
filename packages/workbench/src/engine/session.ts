@@ -6,6 +6,7 @@ import {
   type DraftingSettings,
   type EngineApi,
   EngineCrashed,
+  EngineError,
   type FontLoader,
   type Input,
   type JsonValue,
@@ -74,6 +75,11 @@ export interface SessionCallbacks {
   onDeliver?(event: DeliverEvent): void;
   /** The engine is up (and, after a crash, restored). */
   onReady?(): void;
+}
+
+/** Whether a request ended because the person stopped it: no error to show. */
+export function wasStopped(e: unknown): boolean {
+  return e instanceof EngineError && e.code === "cancelled";
 }
 
 function message(e: unknown): string {
@@ -454,7 +460,7 @@ export class EngineSession {
         await send();
       } catch (e) {
         if (e instanceof EngineCrashed) return;
-        pushHistory(this.store, [{ text: message(e), kind: "error" }]);
+        pushHistory(this.store, [{ text: message(e), kind: wasStopped(e) ? "engine" : "error" }]);
       }
     };
     return this.together(run);
@@ -512,6 +518,14 @@ export class EngineSession {
   answerKeyword(keyword: string): Promise<void> {
     const input: Input = { kind: "keyword", value: keyword };
     return this.#enqueue(() => this.call("cmd.input", { input }));
+  }
+
+  /**
+   * Ends the work the engine tells of (`loading` with a `stop`): the drawing is as it was before. Tells
+   * whether there was any that can be ended.
+   */
+  stopWork(): boolean {
+    return this.#engine?.stop() ?? false;
   }
 
   /** Esc: cancels the running command; at `Command:` it clears the selection. */

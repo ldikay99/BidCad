@@ -74,6 +74,10 @@ pub fn command(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
         return Ok(Flow::Value(Value::Nil));
     }
     for (i, arg) in a.iter().enumerate() {
+        // Who stops a command of the routine does not want the rest of it.
+        if bidcad_geom::work::stopped() {
+            return Err(LispError::quit("Function cancelled"));
+        }
         match arg {
             Value::Nil => {}
             Value::Str(s) if &**s == "\\" => {
@@ -122,6 +126,9 @@ pub fn command(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
             }
             other => return Err(LispError::bad_arg("command argument", other)),
         }
+    }
+    if bidcad_geom::work::stopped() {
+        return Err(LispError::quit("Function cancelled"));
     }
     Ok(Flow::Value(Value::Nil))
 }

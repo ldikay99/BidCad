@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use bidcad_doc::{Drawing, Entity, Handle, MeshData3d, Model3d, Shape3d};
-use bidcad_geom::{Mat4, Vec3};
+use bidcad_geom::{Mat4, Vec3, work};
 use bidcad_mesh::TriMesh;
 
 use crate::components::BuiltLight;
@@ -92,6 +92,20 @@ pub fn build_with(d: &Drawing, options: &BuildOptions, cache: Option<&mut Cache>
     scene.ground_openings = crate::ground::openings(&scene);
     cache.sweep();
     scene
+}
+
+/// [`build_with`] for somebody who may stop it ([`work`]): then it is `None`, and the cache keeps what was made.
+pub fn build_watched(d: &Arc<Drawing>, options: &BuildOptions, cache: &mut Cache) -> Option<Scene> {
+    if work::waited_for() {
+        let (mut steps, _) = Steps::new(d.clone(), options.clone(), cache, &|_, _| 0.0);
+        while steps.step(cache) {
+            let (done, all) = steps.progress();
+            if work::stop(done as f64 / all.max(1) as f64) {
+                return None;
+            }
+        }
+    }
+    Some(build_with(d, options, Some(cache)))
 }
 
 /// One object's triangles in its local coordinates and drawing units (DXF, volumes, selection).

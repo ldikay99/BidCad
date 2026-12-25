@@ -1,12 +1,13 @@
 //! `model3d.tour.flight`: one flight in one take, from outside through the house and out again.
 
+use bidcad_geom::work;
 use bidcad_scene::tour::{self as motion, Flight, FlightStyle, Flown, Motion, Place, Room};
 use serde_json::{Value, json};
 
 use super::super::guide::{self, Guide, guide};
 use super::super::{in_model_space, per_metre, size_opt};
 use super::{Model, NAME, Tour, in_units, keep_planned, lens, num, opens, range, report_on, room_named, round, which};
-use crate::cmd::{CommandSpec, bad, refused, str_param};
+use crate::cmd::{CommandSpec, bad, go_on, refused, str_param};
 use crate::{Result, Session};
 
 const CMD: &str = "model3d.tour.flight";
@@ -131,8 +132,10 @@ pub(super) fn fly(cmd: &str, s: &mut Session, model: &mut Model, rooms: &[Room],
     let mut made = Flown::default();
     let mut opened = 0;
     // Once more when doors were opened: their leaves stand in the rooms now.
-    for _ in 0..3 {
-        made = plan(&model.scene, &model.solids, rooms, o).map_err(|e| refused(cmd, e))?;
+    for part in [(0.0, 0.6), (0.6, 0.9), (0.9, 1.0)] {
+        let found = work::part(part.0, part.1, || plan(&model.scene, &model.solids, rooms, o));
+        go_on(cmd)?;
+        made = found.map_err(|e| refused(cmd, e))?;
         let Some(m) = Motion::new(&made.stops, false).filter(|_| open) else { break };
         let n = model.open_doors(cmd, s, &m, &[])?;
         opened += n;
@@ -154,8 +157,8 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let p = &p;
     let o = asked(CMD, s, p, &rooms)?;
     let open = opens(CMD, p)?;
-    let mut model = Model::new(s, None)?;
-    let (made, opened) = fly(CMD, s, &mut model, &rooms, &o, (open, false))?;
+    let mut model = work::part(0.0, 0.4, || Model::new(CMD, s, None))?;
+    let (made, opened) = work::part(0.4, 1.0, || fly(CMD, s, &mut model, &rooms, &o, (open, false)))?;
     let t = keep_planned(CMD, s, p, "Flight", in_units(made.stops, per), false, plan_of(p))?;
     let names: Vec<&str> = made.rooms.iter().take(8).map(|r| r.0.as_str()).filter(|n| !n.is_empty()).collect();
     let mut text = format!("Flight \"{}\": one take of {} s", t.model.name, guide::number_text(round(o.seconds)));
@@ -199,6 +202,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(CMD, "Flight Through the Model", run)
             .menu(&["3D", "Camera Tours", "Flight Through the Model"])
             .params("{seconds? (15), style?: drone (from above, down to the way in, through the house, out and up again with a look back) | walk (at the height of the eyes), from?, through?: [places], to?: a place is outside | name or handle of a room | [x, y, z] (left out: in by the main door from outside, through the largest rooms and out by the large glass door), height? (outside for drone, 4.6 m; of the eyes for walk), lens? (mm, 22), lean? (how far it may lean into its turns, degrees; 0: the horizon stays level), name?, tour? (plan this one again: what is not given stays as it was asked for before, so `seconds` alone makes it slower; `through`: [] forgets its places), tracks? (as model3d.tour.new: let the sun move while the camera is indoors), doors?: open|keep (doors on the way are opened)}. One take without cuts at an even speed, for a film that flows \u{2192} the answer of model3d.tour.new and rooms: [{room, handle}], indoors: [from, to] (seconds), calm (seconds that do not hurry), fast, bare: [[from, to]] (seconds outside with little to see), kept: [names of the parameters that stayed as before], doorsOpened")
-            .interactive(|_| guide::run(&FLIGHT)),
+            .interactive(|_| guide::run(&FLIGHT))
+            .long(),
     ]
 }

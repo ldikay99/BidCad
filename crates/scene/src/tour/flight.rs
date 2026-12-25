@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use bidcad_doc::{Handle, OpeningKind, TourStop3d};
-use bidcad_geom::{Vec2, Vec3};
+use bidcad_geom::{Vec2, Vec3, work};
 
 use super::ready::building;
 use super::route::Ground;
@@ -148,6 +148,9 @@ impl Air {
         };
         let half = cell / 2.0 + 0.01;
         for i in 0..air.clear.len() {
+            if i % wide == 0 && work::stop(0.0) {
+                return None;
+            }
             let p = air.middle(i);
             if !near(p) {
                 continue;
@@ -527,8 +530,11 @@ impl<'a> Pilot<'a> {
         let mut ends: Vec<(f64, Vec3, f64, f64)> = Vec::new();
         let far = [3.0, 5.5, 8.0].into_iter().chain([0.45, 0.6, 0.7, 0.8, 0.95, 1.1].map(|k| k * long));
         // Who walks turns round after a few steps.
-        for d in far.filter(|d| !walks || *d <= 8.0) {
+        for (i, d) in far.enumerate().filter(|(_, d)| !walks || *d <= 8.0) {
             for c in [-0.1, 0.1, 0.3, 0.5, 0.7, 0.9, 1.1] {
+                if work::stop(i as f64 / 9.0 * 0.6) {
+                    return None;
+                }
                 let (o, l) = (back.out + d, back.from + (back.to - back.from) * c);
                 if l.abs() > o * 1.2 + 1.0 {
                     continue;
@@ -546,6 +552,9 @@ impl<'a> Pilot<'a> {
         let mut best: Option<(f64, Vec<Vec3>, End)> = None;
         let mut tried = [0; 2];
         for (v, end, azimuth, tilt) in ends {
+            if work::stop(0.6) {
+                return None;
+            }
             let l = (end - g.at).dot(left);
             let Some(tried) = tried.get_mut(usize::from(l < 0.0)).filter(|t| **t < 4) else { continue };
             let o = (end - g.at).dot(out);
@@ -663,6 +672,9 @@ impl<'a> Pilot<'a> {
 
     /// From one place inside to another.
     fn leg(&mut self, a: Vec3, b: Vec3) -> Option<Vec<Vec3>> {
+        if work::stop(0.0) {
+            return None;
+        }
         let floor = |s: &Self, p: Vec3| s.room_of(p).map_or(p.z - s.low, |r| r.z);
         let (za, zb) = (floor(self, a), floor(self, b));
         if (za - zb).abs() < 0.3
@@ -816,13 +828,16 @@ pub(super) fn flown(p: &mut Pilot, o: &Flight, most: f64) -> Result<Flown, Strin
     if p.rooms.is_empty() {
         return Err("There are no rooms to fly through: a room is a floor with walls around it.".into());
     }
-    let (plan, solids) = (planned(p, o)?, p.solids);
+    let (plan, solids) = (work::part(0.0, 0.8, || planned(p, o))?, p.solids);
     if plan.least() > most {
         return Err(LONG.into());
     }
     let mut best: Option<(usize, Flown)> = None;
     // Less smooth where a smoother one would touch something.
-    for passes in [160, 90, 40, 14, 4] {
+    for (i, passes) in [160, 90, 40, 14, 4].into_iter().enumerate() {
+        if work::stop(0.8 + 0.04 * i as f64) {
+            break;
+        }
         let line = p.rounded(&plan.line, passes);
         let flown = filmed(p, &plan, &line, o)?;
         if flown.calm > most {
