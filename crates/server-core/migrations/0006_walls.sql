@@ -111,11 +111,11 @@ create policy own on action_keys for all to bidcad_app
   using (actor = (select account())::text) with check (actor = (select account())::text);
 -- Without a person (a message of the payment provider, signing up) the actor is a word and never the number of an account.
 create policy own_or_none on action_keys for all to bidcad_auth
-  using (actor = (select account())::text or ((select account()) is null and actor !~ '^[0-9a-f]{8}-'))
-  with check (actor = (select account())::text or ((select account()) is null and actor !~ '^[0-9a-f]{8}-'));
+  using (actor = (select account())::text or ((select nobody()) and actor !~ '^[0-9a-f]{8}-'))
+  with check (actor = (select account())::text or ((select nobody()) and actor !~ '^[0-9a-f]{8}-'));
 -- The job that clears old keys.
-create policy old_look on action_keys for select to bidcad_auth using (expires_at < now());
-create policy old_remove on action_keys for delete to bidcad_auth using (expires_at < now());
+create policy old_look on action_keys for select to bidcad_auth using ((select nobody()) and expires_at < now());
+create policy old_remove on action_keys for delete to bidcad_auth using ((select nobody()) and expires_at < now());
 
 grant select, insert (account_id, drawing_id) on new_browser_opens to bidcad_app;
 create policy own on new_browser_opens for select to bidcad_app using (account_id = (select account()));
@@ -138,9 +138,11 @@ grant select,
 -- Everything of a workspace asks for here(), money and names for owned() (0005): a workspace that somebody only names
 -- shows nothing. What a person of the workspace may do with the rows of others is in the guards of 0007.
 grant select, insert (id, kind, name), update (name) on tenants to bidcad_auth;
-grant select, insert, update (role, ended_at) on memberships to bidcad_auth;
+grant select, insert (tenant_id, account_id, role), update (role, ended_at) on memberships to bidcad_auth;
 grant select, insert, update, delete on seats to bidcad_auth;
-grant select, insert, update (accepted_at, void_at) on invites to bidcad_auth;
+-- Without the time: whether an invitation is younger than a goodbye decides whether it counts.
+grant select, insert (hash, tenant_id, seat_id, mail, role, invited_by, expires_at), update (accepted_at, void_at)
+  on invites to bidcad_auth;
 grant select, insert, update on subscriptions, payment_orders to bidcad_auth;
 grant select on drawing_rights to bidcad_auth;
 
@@ -148,7 +150,7 @@ grant select on drawing_rights to bidcad_auth;
 create policy look on tenants for select to bidcad_auth using (
   id = (select here())
   or exists (select 1 from memberships m where m.tenant_id = tenants.id and m.account_id = (select account()) and m.ended_at is null));
-create policy make on tenants for insert to bidcad_auth with check (id = (select tenant()));
+create policy make on tenants for insert to bidcad_auth with check (id = (select tenant()) and (select account()) is not null);
 create policy change on tenants for update to bidcad_auth using (id = (select owned())) with check (id = (select owned()));
 
 -- Rows of the workspace or of the person may be read, only rows of the workspace changed.
