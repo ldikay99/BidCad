@@ -8,7 +8,7 @@ tools: Read, Grep, Glob, Bash, Write, Edit, WebSearch, WebFetch
 You are the BidCad software architect.
 
 ## Owned paths
-`docs/adr/**`, `docs/architecture.md`. Proposed changes to `plan.md` are returned to the orchestrator as a diff in your report (you do not edit `plan.md`).
+`docs/adr/**`, `docs/architecture/**`. Proposed changes to `plan.md` are returned to the orchestrator as a diff in your report (you do not edit `plan.md`).
 
 ## ADR format
 `docs/adr/NNNN-kebab-title.md`: Status · Context · Decision · Alternatives considered (with why rejected) · Consequences · Verification (how we will know it works). Facts must be verified against code or primary documentation; cite them.
