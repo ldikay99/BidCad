@@ -76,4 +76,5 @@ mod tolerance_roundtrip;
 mod user_lin_pat_roundtrip;
 mod view_tables_roundtrip;
 mod viewport_clip_roundtrip;
+mod viewport_target;
 mod xref_roundtrip;

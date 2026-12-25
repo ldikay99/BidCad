@@ -486,7 +486,7 @@ fn entity(kind: &str, tags: &[Tag]) -> Option<(Common, EntityKind)> {
             center: t.p(10),
             width: t.fd(40, 1.0),
             height: t.fd(41, 1.0),
-            view_center: Vec2::new(t.fd(12, 0.0), t.fd(22, 0.0)),
+            view_center: view_center(&t),
             view_height: t.fd(45, 1.0),
             id: t.i(69).unwrap_or(0) as u32,
             locked: t.i(90).unwrap_or(0) & 16384 != 0,
@@ -524,6 +524,16 @@ fn entity(kind: &str, tags: &[Tag]) -> Option<(Common, EntityKind)> {
         other => unknown(other, tags),
     };
     Some((c, k))
+}
+
+/// The point of the plan in the middle of a viewport. Its centre (12) counts from the target (17) along the
+/// axes of the view, which looks along 16 and is turned by 51.
+fn view_center(t: &T) -> Vec2 {
+    let looks = if t.f(36).is_some() || t.f(16).is_some() || t.f(26).is_some() { t.p(16) } else { Vec3::Z };
+    let c = Vec2::new(t.fd(12, 0.0), t.fd(22, 0.0));
+    let turn = Vec2::from_angle(-t.fd(51, 0.0).to_radians());
+    let c = Vec2::new(c.x * turn.x - c.y * turn.y, c.x * turn.y + c.y * turn.x);
+    (t.p(17) + ocs_n(looks, c.to3(0.0))).xy()
 }
 
 /// A record of a type BidCad doesn't model, kept as it is.
