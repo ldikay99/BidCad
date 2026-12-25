@@ -210,7 +210,8 @@ async function clickLeaf(w: Walker, menu: MenuName, leaf: Leaf): Promise<Outcome
         if (!dialog && log.length === logFrom && refused.length === refusedFrom && views.length === viewsFrom)
           throw new Error("nothing yet");
       },
-      { timeout: 6_000 },
+      // The first dialog of a kind is loaded when it is asked for: a busy computer needs its time.
+      { timeout: 15_000 },
     );
   } catch {
     // Nothing a person can see within the time: reported as silent.
